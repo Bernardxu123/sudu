@@ -1966,11 +1966,11 @@ impl App {
         let font_px = format!("{:.0}px", t.size * self.font_scale);
         let stepper = container(
             row![
-                stepper_icon_btn(icons::minus(), pal, Message::FontDec),
+                icon_button(icons::minus(), 14.0, false, pal, Message::FontDec),
                 container(text(font_px).size(12).color(pal.text_primary))
                     .width(Length::Fixed(42.0))
                     .center_x(Length::Fixed(42.0)),
-                stepper_icon_btn(icons::plus(), pal, Message::FontInc),
+                icon_button(icons::plus(), 14.0, false, pal, Message::FontInc),
             ]
             .spacing(2)
             .align_y(Alignment::Center),
@@ -2558,10 +2558,8 @@ fn compact_icon_btn(
         });
     button(
         container(icon)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
+            .center_x(Length::Fixed(24.0))
+            .center_y(Length::Fixed(22.0)),
     )
     .width(Length::Fixed(26.0))
     .height(Length::Fixed(26.0))
@@ -2649,36 +2647,6 @@ fn width_segment(
         .on_press(Message::SetWidthMode(mode))
         .style(move |_, status| styles::segment_btn_style(pal, active, false, status))
         .into()
-}
-
-fn stepper_icon_btn(
-    handle: svg::Handle,
-    pal: Palette,
-    message: Message,
-) -> Element<'static, Message> {
-    let icon = svg(handle)
-        .width(Length::Fixed(13.0))
-        .height(Length::Fixed(13.0))
-        .style(move |_, status| svg::Style {
-            color: Some(if matches!(status, svg::Status::Hovered) {
-                pal.text_primary
-            } else {
-                pal.text_secondary
-            }),
-        });
-    button(
-        container(icon)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .width(Length::Fixed(24.0))
-    .height(Length::Fixed(22.0))
-    .padding(0.0)
-    .on_press(message)
-    .style(move |_, status| styles::icon_btn_style(pal, false, status))
-    .into()
 }
 
 fn window_icon_button(
