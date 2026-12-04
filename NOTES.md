@@ -106,7 +106,6 @@
 - **视口虚拟化**：`DocWidgetState` 维护全篇估算高度与 `prefix_ys`，仅在 `[local_top - 900, local_bottom + 900]` 区间实例化 `Paragraph`/表格/图像，超出 `2600px` 回收布局对象仅保留实测高度，编辑单块通过 `edited_block` 增量重排。
 - **表格与图像（`table.rs`、`images.rs`）**：补齐 GFM（行内代码管道/转义/空单元格/列数容错/`<br>`）与原生 HTML `<table>`（含 `colspan`/`rowspan`）解析、独立水平滚动条、居中/右对齐水平偏移校准；`ImageStore` 缓存解码本地光栅图（PNG/JPEG/WebP/GIF/BMP）与 SVG。
 - **会话持久化与滚动稳定（`session.rs`、`main.rs`、`app.rs`）**：新增 `session.json` 保存上次文件、分文件阅读比例、主题、字号、侧栏及窗口坐标尺寸；在 `window::Settings` 中显式设置 `exit_on_close_request: false`，确保 OS `WM_CLOSE` 能触发 `WindowCloseRequested` 完成落盘与未保存保护；将 `find_bar` 固定包裹在常量 `stack` 内，开关查找/`Esc` 不再重置 `Scrollable`；`SUDU_SESSION` / `SUDU_NO_SESSION=1` 供测试隔离。
-- **截图脚本（`tools/shot.ps1`）**：改用 `EnumWindows` 选取进程最大可见窗口（避开 winit `50x50` 隐藏辅助窗），并在后台会话 `CopyFromScreen` 失败时回退到 `PrintWindow(hwnd, hdc, 2)`。
 
 
 

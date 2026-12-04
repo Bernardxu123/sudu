@@ -1,12 +1,8 @@
 /target
 /dist
+/backup
 /session.json
 /assets/big.md
 /assets/icon-preview.png
-/backup
-
 /.cargo/config.toml
-
-/perf/bin
-
-/perf/sudu_pid.txt
+*.log
