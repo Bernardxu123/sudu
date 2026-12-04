@@ -293,6 +293,11 @@ pub fn edit_input() {
     }
 }
 
+#[inline]
+pub fn edit_pending() -> bool {
+    on() && EDIT_AT.with(|cell| cell.get().is_some())
+}
+
 fn push_us(slot: &'static OnceLock<Mutex<Vec<u32>>>, elapsed: Duration) {
     let list = slot.get_or_init(|| Mutex::new(Vec::with_capacity(4096)));
     if let Ok(mut list) = list.lock() {

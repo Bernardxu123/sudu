@@ -8,3 +8,5 @@
 /.cargo/config.toml
 
 /perf/bin
+
+/perf/sudu_pid.txt

@@ -26,7 +26,9 @@ use std::time::{Duration, Instant};
 
 const BLOCK_GAP: f32 = 8.0;
 const PRELOAD_PX: f32 = 900.0;
-const EVICT_PX: f32 = 2600.0;
+const EVICT_PX: f32 = 4200.0;
+const PREFETCH_BLOCKS: usize = 3;
+const PREFETCH_BUDGET_MS: u64 = 2;
 const BLINK_MS: u128 = 530;
 const BLINK_PERIOD_MS: u128 = 1060;
 const DOUBLE_CLICK_MS: u128 = 420;
@@ -453,12 +455,22 @@ impl DocWidgetState {
             return;
         }
 
-        self.highlights.clear();
-        self.current_match = None;
-        self.current_block = None;
-        self.current_rects.clear();
-        self.tables.clear();
-        self.resident.clear();
+        let surgical = doc_replaced
+            && !style_changed
+            && same_count
+            && widget.edited_block.is_some_and(|index| index < self.blocks.len());
+        if surgical {
+            let edited = widget.edited_block.unwrap_or(0);
+            self.highlights.remove(&edited);
+            self.tables.remove(&edited);
+        } else {
+            self.highlights.clear();
+            self.current_match = None;
+            self.current_block = None;
+            self.current_rects.clear();
+            self.tables.clear();
+            self.resident.clear();
+        }
 
         if style_changed {
             for b in &mut self.blocks {
@@ -678,6 +690,40 @@ impl DocWidgetState {
         }
     }
 
+    fn prefetch(
+        &mut self,
+        widget: &DocWidget<'_>,
+        range_start: usize,
+        range_end: usize,
+        down: bool,
+    ) {
+        let started = Instant::now();
+        let budget = Duration::from_millis(PREFETCH_BUDGET_MS);
+        let mut cursor = if down {
+            range_end as isize
+        } else {
+            range_start as isize - 1
+        };
+        let mut materialized = 0usize;
+        let mut scanned = 0usize;
+        while materialized < PREFETCH_BLOCKS && scanned < 512 && started.elapsed() < budget {
+            if cursor < 0 || cursor as usize >= self.blocks.len() {
+                break;
+            }
+            let index = cursor as usize;
+            scanned += 1;
+            let cached = self
+                .blocks
+                .get(index)
+                .map_or(true, |block| block.material.is_some());
+            if !cached {
+                self.materialize_range(widget, index..index + 1, self.last_local_top, false);
+                materialized += 1;
+            }
+            cursor += if down { 1 } else { -1 };
+        }
+    }
+
     fn refresh_highlights(&mut self, widget: &DocWidget<'_>, start: usize, end: usize) {
         if self.highlight_rev != widget.search_rev {
             self.highlight_rev = widget.search_rev;
@@ -772,7 +818,9 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         let range = state.block_range_for_y(top, bottom);
         let (range_start, range_end) = (range.start, range.end);
         state.materialize_range(self, range, state.last_local_top, false);
-        if self.editing && self.caret.block < state.blocks.len() {
+        let caret_near_band =
+            self.caret.block + 64 >= range_start && self.caret.block <= range_end + 64;
+        if self.editing && caret_near_band && self.caret.block < state.blocks.len() {
             state.materialize_range(
                 self,
                 self.caret.block..self.caret.block + 1,
@@ -788,12 +836,19 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         );
         if let Some(hint) = self.materialize_hint {
             if hint < state.blocks.len() {
-                let lo = hint.saturating_sub(2);
-                let hi = (hint + 14).min(state.blocks.len());
-                state.materialize_range(self, lo..hi, state.last_local_top, false);
+                let lo = hint.saturating_sub(2).max(range_start.saturating_sub(32));
+                let hi = (hint + 14)
+                    .min(range_end + 32)
+                    .min(state.blocks.len());
+                if lo < hi {
+                    state.materialize_range(self, lo..hi, state.last_local_top, false);
+                }
             }
         }
         state.refresh_highlights(self, range_start, range_end);
+        if crate::prof::edit_pending() {
+            crate::prof::report("edit.layout", &total, "widget.layout");
+        }
         if total.active() {
             static FIRST_LAYOUT: AtomicBool = AtomicBool::new(true);
             if FIRST_LAYOUT.swap(false, Ordering::Relaxed) {
@@ -846,6 +901,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         let bounds = layout.bounds();
         let local_top = (viewport.y - bounds.y).max(0.0);
         let local_bottom = (viewport.y + viewport.height - bounds.y).max(local_top);
+        let previous_top = state.last_local_top;
         state.last_local_top = local_top;
         state.last_local_bottom = local_bottom;
 
@@ -873,6 +929,15 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
             keep_range.end,
             self.editing.then_some(self.caret.block),
         );
+
+        if (local_top - previous_top).abs() > 0.5 {
+            state.prefetch(
+                self,
+                request_range.start,
+                request_range.end,
+                local_top > previous_top,
+            );
+        }
 
         let mut requests: Vec<(String, u32)> = Vec::new();
         let target_width = (self.content_width * 2.0).clamp(320.0, 4096.0) as u32;
@@ -1053,6 +1118,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
     ) {
         let state = tree.state.downcast_ref::<DocWidgetState>();
         let bounds = layout.bounds();
+        let draw_span = crate::prof::span();
         if !bounds.intersects(viewport) || state.blocks.is_empty() {
             crate::prof::frame_end();
             return;
@@ -1309,6 +1375,9 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                     }
                 }
             }
+        }
+        if crate::prof::edit_pending() {
+            crate::prof::report("edit.draw", &draw_span, "widget.draw");
         }
         crate::prof::frame_end();
     }
@@ -4017,9 +4086,10 @@ mod tests {
     fn height_cache_sync_incremental_update() {
         let d1 = Arc::new(doc::parse("第一段\n\n第二段\n\n第三段", None));
         let mut d2_val = (*d1).clone();
-        d2_val.blocks[1].plain = "第二段\n换了很多行\n第三行\n第四行".into();
-        d2_val.blocks[1].runs = vec![Run {
-            text: d2_val.blocks[1].plain.clone(),
+        let block = Arc::make_mut(&mut d2_val.blocks[1]);
+        block.plain = "第二段\n换了很多行\n第三行\n第四行".into();
+        block.runs = vec![Run {
+            text: block.plain.clone(),
             bold: false,
             italic: false,
             code: false,

@@ -526,11 +526,16 @@ impl App {
                         self.editor.anchor = None;
                     }
                 }
-                if let Some(index) = self.pending_jump.take() {
-                    self.materialize_hint = None;
+                if let Some(index) = self.pending_jump {
                     if let Some(y) = target_y.or_else(|| self.offsets.get(&index).copied()) {
+                        self.pending_jump = None;
+                        self.materialize_hint = None;
                         let dest = (y - 8.0).max(0.0);
                         self.anim_current = dest;
+                        crate::prof::mark(
+                            "jump.applied",
+                            &format!("block={index} y={y:.1} dest={dest:.1}"),
+                        );
                         return offsets::scroll_to_y(dest);
                     }
                 }
@@ -710,6 +715,7 @@ impl App {
         if matches!(&action, DocAction::InsertText(_)) {
             crate::prof::edit_input();
         }
+        let action_span = crate::prof::span();
         match action {
             DocAction::SetSelection { caret, anchor } => {
                 self.editor.caret = clamp_pos(&self.doc, caret);
@@ -791,6 +797,7 @@ impl App {
                 if changed {
                     let new_len = self.doc.blocks.len();
                     let new_block = self.editor.caret.block;
+                    self.materialize_hint = None;
                     self.edited_block = if prev_len == new_len && prev_block == new_block {
                         Some(new_block)
                     } else {
@@ -801,6 +808,13 @@ impl App {
                     if self.find_open && !self.find_input.is_empty() {
                         self.recompute_matches();
                     }
+                }
+                if crate::prof::edit_pending() {
+                    crate::prof::report(
+                        "edit.action",
+                        &action_span,
+                        &format!("blocks={} changed={changed}", self.doc.blocks.len()),
+                    );
                 }
                 Task::none()
             }
@@ -851,19 +865,18 @@ impl App {
                 self.update(Message::CloseFind)
             }
             187 => {
-                crate::prof::mark("auto.edit", "insert 40 chars in a mid-document block");
-                let middle = self.doc.blocks.len() / 2;
-                self.editor.caret = clamp_pos(&self.doc, DocPos::new(middle, 0, 4));
                 self.update(Message::ToggleEdit)
             }
             188 => {
+                crate::prof::mark("auto.edit", "insert 40 chars in a mid-document block");
                 let middle = self.doc.blocks.len() / 2;
                 self.editor.caret = clamp_pos(&self.doc, DocPos::new(middle, 0, 4));
-                self.materialize_hint = Some(middle);
-                self.measure_target(Some(middle))
+                self.jump_block(middle)
             }
-            189..=228 => self.update(Message::Doc(DocAction::InsertText(String::from("测")))),
-            229 => {
+            189 => Task::none(),
+            190..=229 => self.update(Message::Doc(DocAction::InsertText(String::from("测")))),
+            230 => Task::none(),
+            231 => {
                 crate::prof::mark(
                     "auto.edit.done",
                     &format!(
@@ -1193,6 +1206,7 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let view_span = crate::prof::span();
         crate::prof::first_view();
         crate::prof::frame_begin();
         let all = theme::all();
@@ -1219,7 +1233,7 @@ impl App {
         if !self.maximized {
             layers.extend(self.resize_edges());
         }
-        container(stack(layers))
+        let root: Element<'_, Message> = container(stack(layers))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| container::Style {
@@ -1227,7 +1241,11 @@ impl App {
                 text_color: Some(pal.text),
                 ..Default::default()
             })
-            .into()
+            .into();
+        if crate::prof::edit_pending() {
+            crate::prof::report("edit.view", &view_span, "app.view");
+        }
+        root
     }
 
     fn header(&self, _t: &Theme, pal: Palette) -> Element<'_, Message> {

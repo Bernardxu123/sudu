@@ -2,6 +2,7 @@ use crate::doc::{self, Block, BlockKind, Doc, Run};
 use crate::table::{self, CellAlign, Table};
 use iced::widget::Id as WidgetId;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DocPos {
@@ -37,7 +38,7 @@ pub enum TableOp {
 
 #[derive(Clone)]
 struct Snapshot {
-    blocks: Vec<Block>,
+    blocks: Vec<Arc<Block>>,
     caret: DocPos,
     anchor: Option<DocPos>,
 }
@@ -229,7 +230,7 @@ impl EditorState {
         }
         self.ensure_non_empty(doc);
         self.push_undo(doc);
-        self.delete_selection_internal(doc);
+        let mut structural = self.delete_selection_internal(doc);
         self.clamp(doc);
 
         if matches!(
@@ -237,36 +238,49 @@ impl EditorState {
             BlockKind::Rule | BlockKind::Image { .. }
         ) {
             let new_idx = self.caret.block + 1;
-            doc.blocks.insert(new_idx, empty_paragraph());
+            doc.blocks.insert(new_idx, Arc::new(empty_paragraph()));
             self.caret = DocPos::new(new_idx, 0, 0);
+            structural = true;
         }
 
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let mut words_delta = 0isize;
         if normalized.contains('\n') && !is_code_block(doc, self.caret.block) && !is_table_block(doc, self.caret.block) {
+            structural = true;
             let parts: Vec<&str> = normalized.split('\n').collect();
             for (i, part) in parts.iter().enumerate() {
                 if i > 0 {
                     self.split_block_internal(doc);
                 }
                 if !part.is_empty() {
-                    self.insert_into_current_unit(doc, part, doc_path);
+                    words_delta += self.insert_into_current_unit(doc, part, doc_path);
                 }
             }
         } else {
-            self.insert_into_current_unit(doc, &normalized, doc_path);
+            words_delta += self.insert_into_current_unit(doc, &normalized, doc_path);
         }
 
         self.anchor = None;
-        doc::rebuild_metadata(doc);
+        if structural {
+            doc::rebuild_metadata(doc);
+        } else {
+            doc::apply_inline_edit(doc, self.caret.block, words_delta);
+        }
         self.dirty = true;
         true
     }
 
-    fn insert_into_current_unit(&mut self, doc: &mut Doc, text: &str, doc_path: Option<&Path>) {
+    fn insert_into_current_unit(
+        &mut self,
+        doc: &mut Doc,
+        text: &str,
+        doc_path: Option<&Path>,
+    ) -> isize {
         let pos = self.caret;
-        let Some(block) = doc.blocks.get_mut(pos.block) else {
-            return;
+        let Some(block) = doc.block_mut(pos.block) else {
+            return 0;
         };
+        let words_before = doc::count_words_in(&block.plain);
         block.raw = None;
         match &mut block.kind {
             BlockKind::Table(table) => {
@@ -309,6 +323,7 @@ impl EditorState {
                 }
             }
         }
+        doc::count_words_in(&block.plain) as isize - words_before as isize
     }
 
     pub fn enter(&mut self, doc: &mut Doc, shift: bool, doc_path: Option<&Path>) -> bool {
@@ -334,7 +349,7 @@ impl EditorState {
         if is_code_block(doc, pos.block) {
             if shift {
                 let next_idx = pos.block + 1;
-                doc.blocks.insert(next_idx, empty_paragraph());
+                doc.blocks.insert(next_idx, Arc::new(empty_paragraph()));
                 self.caret = DocPos::new(next_idx, 0, 0);
             } else {
                 self.insert_into_current_unit(doc, "\n", doc_path);
@@ -369,7 +384,7 @@ impl EditorState {
 
     fn table_enter_next_row(&mut self, doc: &mut Doc) {
         let pos = self.caret;
-        let Some(block) = doc.blocks.get_mut(pos.block) else {
+        let Some(block) = doc.block_mut(pos.block) else {
             return;
         };
         let BlockKind::Table(table) = &mut block.kind else {
@@ -390,7 +405,7 @@ impl EditorState {
 
     pub fn tab(&mut self, doc: &mut Doc, shift: bool) -> bool {
         let pos = self.caret;
-        if let Some(block) = doc.blocks.get_mut(pos.block) {
+        if let Some(block) = doc.block_mut(pos.block) {
             if let BlockKind::Table(table) = &mut block.kind {
                 if table.cells.is_empty() {
                     return false;
@@ -408,7 +423,7 @@ impl EditorState {
                 } else {
                     self.push_undo(doc);
                     let target = {
-                        let block = &mut doc.blocks[pos.block];
+                        let block = Arc::make_mut(&mut doc.blocks[pos.block]);
                         block.raw = None;
                         let BlockKind::Table(table) = &mut block.kind else {
                             return false;
@@ -426,7 +441,10 @@ impl EditorState {
             }
             if let BlockKind::ListItem { indent: _, .. } = &mut block.kind {
                 self.push_undo(doc);
-                let BlockKind::ListItem { indent, .. } = &mut doc.blocks[pos.block].kind else {
+                let Some(block) = doc.block_mut(pos.block) else {
+                    return false;
+                };
+                let BlockKind::ListItem { indent, .. } = &mut block.kind else {
                     return false;
                 };
                 if shift {
@@ -434,7 +452,7 @@ impl EditorState {
                 } else {
                     *indent = (*indent + 1).min(6);
                 }
-                doc.blocks[pos.block].raw = None;
+                block.raw = None;
                 self.dirty = true;
                 return true;
             }
@@ -453,7 +471,7 @@ impl EditorState {
         }
         self.clamp(doc);
         let pos = self.caret;
-        let block = &mut doc.blocks[pos.block];
+        let block = Arc::make_mut(&mut doc.blocks[pos.block]);
         match &mut block.kind {
             BlockKind::Table(table) => {
                 if pos.offset == 0 {
@@ -472,7 +490,7 @@ impl EditorState {
             BlockKind::Rule | BlockKind::Image { .. } => {
                 doc.blocks.remove(pos.block);
                 if doc.blocks.is_empty() {
-                    doc.blocks.push(empty_paragraph());
+                    doc.blocks.push(Arc::new(empty_paragraph()));
                     self.caret = DocPos::new(0, 0, 0);
                 } else {
                     let prev_idx = pos.block.saturating_sub(1);
@@ -532,10 +550,10 @@ impl EditorState {
                     }
                     _ => {
                         let cur_block = doc.blocks.remove(pos.block);
-                        let prev = &mut doc.blocks[prev_idx];
+                        let prev = Arc::make_mut(&mut doc.blocks[prev_idx]);
                         let join_offset = prev.plain.len();
                         let was_code = matches!(prev.kind, BlockKind::Code { .. });
-                        for mut run in cur_block.runs {
+                        for mut run in cur_block.runs.iter().cloned() {
                             if was_code {
                                 run.code = true;
                                 run.bold = false;
@@ -571,7 +589,7 @@ impl EditorState {
         let pos = self.caret;
         let unit_len = unit_plain(doc, pos).len();
         if pos.offset < unit_len {
-            let block = &mut doc.blocks[pos.block];
+            let block = Arc::make_mut(&mut doc.blocks[pos.block]);
             match &mut block.kind {
                 BlockKind::Table(table) => {
                     if let Some(cell) = table.cells.get_mut(pos.cell) {
@@ -602,9 +620,9 @@ impl EditorState {
                 }
                 _ => {
                     let next_block = doc.blocks.remove(next_idx);
-                    let cur = &mut doc.blocks[pos.block];
+                    let cur = Arc::make_mut(&mut doc.blocks[pos.block]);
                     let was_code = matches!(cur.kind, BlockKind::Code { .. });
-                    for mut run in next_block.runs {
+                    for mut run in next_block.runs.iter().cloned() {
                         if was_code {
                             run.code = true;
                             run.bold = false;
@@ -640,7 +658,7 @@ impl EditorState {
             return false;
         };
         self.push_undo(doc);
-        let block = &mut doc.blocks[pos.block];
+        let block = Arc::make_mut(&mut doc.blocks[pos.block]);
         let BlockKind::Table(table) = &mut block.kind else {
             return false;
         };
@@ -697,21 +715,21 @@ impl EditorState {
     pub fn insert_table(&mut self, doc: &mut Doc, rows: usize, cols: usize) -> bool {
         self.push_undo(doc);
         if doc.blocks.is_empty() {
-            doc.blocks.push(empty_paragraph());
+            doc.blocks.push(Arc::new(empty_paragraph()));
         }
         let table = Table::new_empty(rows, cols);
         let plain = table.plain.clone();
         let insert_idx = (self.caret.block + 1).min(doc.blocks.len());
         doc.blocks.insert(
             insert_idx,
-            Block {
+            Arc::new(Block {
                 id: WidgetId::unique(),
                 kind: BlockKind::Table(Box::new(table)),
                 runs: Vec::new(),
                 plain,
                 span: 0..0,
                 raw: None,
-            },
+            }),
         );
         self.caret = DocPos::new(insert_idx, 0, 0);
         self.anchor = None;
@@ -734,7 +752,7 @@ impl EditorState {
             return false;
         }
         self.push_undo(doc);
-        let block = &mut doc.blocks[start.block];
+        let block = Arc::make_mut(&mut doc.blocks[start.block]);
         block.raw = None;
         match &mut block.kind {
             BlockKind::Table(table) => {
@@ -768,13 +786,15 @@ impl EditorState {
             return false;
         }
         self.push_undo(doc);
-        if let BlockKind::ListItem {
-            checked: Some(flag),
-            ..
-        } = &mut doc.blocks[block_idx].kind
-        {
-            *flag = !*flag;
-            doc.blocks[block_idx].raw = None;
+        if let Some(block) = doc.block_mut(block_idx) {
+            if let BlockKind::ListItem {
+                checked: Some(flag),
+                ..
+            } = &mut block.kind
+            {
+                *flag = !*flag;
+                block.raw = None;
+            }
         }
         doc::rebuild_metadata(doc);
         self.dirty = true;
@@ -802,7 +822,7 @@ impl EditorState {
             return false;
         };
         if start.block == end.block {
-            let Some(block) = doc.blocks.get_mut(start.block) else {
+            let Some(block) = doc.block_mut(start.block) else {
                 return false;
             };
             block.raw = None;
@@ -837,7 +857,7 @@ impl EditorState {
             return true;
         }
 
-        let end_tail_runs = if let Some(end_blk) = doc.blocks.get_mut(end.block) {
+        let end_tail_runs = if let Some(end_blk) = doc.block_mut(end.block) {
             end_blk.raw = None;
             match &mut end_blk.kind {
                 BlockKind::Table(table) => {
@@ -869,7 +889,7 @@ impl EditorState {
 
         let start_is_table = is_table_block(doc, start.block);
         if start_is_table {
-            if let Some(start_blk) = doc.blocks.get_mut(start.block) {
+            if let Some(start_blk) = doc.block_mut(start.block) {
                 start_blk.raw = None;
                 if let BlockKind::Table(table) = &mut start_blk.kind {
                     for c in start.cell..table.cells.len() {
@@ -901,7 +921,7 @@ impl EditorState {
                     let mut para = empty_paragraph();
                     para.runs = tail;
                     para.plain = runs_plain(&para.runs);
-                    doc.blocks.insert(start.block + 1, para);
+                    doc.blocks.insert(start.block + 1, Arc::new(para));
                 }
             }
             self.caret = start;
@@ -917,7 +937,7 @@ impl EditorState {
         if remove_from < remove_to && remove_to <= doc.blocks.len() {
             doc.blocks.drain(remove_from..remove_to);
         }
-        if let Some(start_blk) = doc.blocks.get_mut(start.block) {
+        if let Some(start_blk) = doc.block_mut(start.block) {
             start_blk.raw = None;
             if matches!(start_blk.kind, BlockKind::Rule | BlockKind::Image { .. }) {
                 start_blk.kind = BlockKind::Paragraph;
@@ -951,13 +971,13 @@ impl EditorState {
 
     fn split_block_internal(&mut self, doc: &mut Doc) {
         let pos = self.caret;
-        let Some(block) = doc.blocks.get_mut(pos.block) else {
+        let Some(block) = doc.block_mut(pos.block) else {
             return;
         };
         block.raw = None;
         if matches!(block.kind, BlockKind::Rule | BlockKind::Image { .. }) {
             let next_idx = pos.block + 1;
-            doc.blocks.insert(next_idx, empty_paragraph());
+            doc.blocks.insert(next_idx, Arc::new(empty_paragraph()));
             self.caret = DocPos::new(next_idx, 0, 0);
             return;
         }
@@ -1002,7 +1022,7 @@ impl EditorState {
             };
             next_block.plain = runs_plain(&next_block.runs);
             let next_idx = pos.block + 1;
-            doc.blocks.insert(next_idx, next_block);
+            doc.blocks.insert(next_idx, Arc::new(next_block));
             self.caret = DocPos::new(next_idx, 0, 0);
             return;
         }
@@ -1029,13 +1049,13 @@ impl EditorState {
         };
         next_block.plain = runs_plain(&next_block.runs);
         let next_idx = pos.block + 1;
-        doc.blocks.insert(next_idx, next_block);
+        doc.blocks.insert(next_idx, Arc::new(next_block));
         self.caret = DocPos::new(next_idx, 0, 0);
     }
 
     fn ensure_non_empty(&mut self, doc: &mut Doc) {
         if doc.blocks.is_empty() {
-            doc.blocks.push(empty_paragraph());
+            doc.blocks.push(Arc::new(empty_paragraph()));
             self.caret = DocPos::new(0, 0, 0);
             self.anchor = None;
         }
@@ -1730,29 +1750,34 @@ fn try_block_enter_transform(
     caret: &mut DocPos,
     doc_path: Option<&Path>,
 ) -> bool {
-    let Some(block) = doc.blocks.get(pos.block) else {
+    let Some(block) = doc.block(pos.block) else {
         return false;
     };
     if !matches!(block.kind, BlockKind::Paragraph) || pos.offset != block.plain.len() {
         return false;
     }
-    let trimmed = block.plain.trim();
+    let trimmed = block.plain.trim().to_string();
+    let trimmed = trimmed.as_str();
     if matches!(trimmed, "---" | "***" | "___") {
-        doc.blocks[pos.block].kind = BlockKind::Rule;
-        doc.blocks[pos.block].runs.clear();
-        doc.blocks[pos.block].plain.clear();
-        doc.blocks[pos.block].raw = None;
-        doc.blocks.insert(pos.block + 1, empty_paragraph());
+        if let Some(block) = doc.block_mut(pos.block) {
+            block.kind = BlockKind::Rule;
+            block.runs.clear();
+            block.plain.clear();
+            block.raw = None;
+        }
+        doc.blocks.insert(pos.block + 1, Arc::new(empty_paragraph()));
         *caret = DocPos::new(pos.block + 1, 0, 0);
         return true;
     }
     if let Some(rest) = trimmed.strip_prefix("```") {
         if !rest.contains('`') {
             let lang = rest.split_whitespace().next().unwrap_or("").to_string();
-            doc.blocks[pos.block].kind = BlockKind::Code { lang };
-            doc.blocks[pos.block].runs.clear();
-            doc.blocks[pos.block].plain.clear();
-            doc.blocks[pos.block].raw = None;
+            if let Some(block) = doc.block_mut(pos.block) {
+                block.kind = BlockKind::Code { lang };
+                block.runs.clear();
+                block.plain.clear();
+                block.raw = None;
+            }
             *caret = DocPos::new(pos.block, 0, 0);
             return true;
         }
@@ -1765,15 +1790,18 @@ fn try_block_enter_transform(
             if let Some(mut tbl) = table::parse_gfm_table(&md, 0, doc_path) {
                 tbl.insert_row(1);
                 let plain = tbl.plain.clone();
-                doc.blocks[pos.block].kind = BlockKind::Table(Box::new(tbl));
-                doc.blocks[pos.block].runs.clear();
-                doc.blocks[pos.block].plain = plain;
-                doc.blocks[pos.block].raw = None;
-                let target_cell = doc.blocks[pos.block]
-                    .kind
-                    .as_table()
-                    .and_then(|t| find_cell_at(t, 1, 0))
-                    .unwrap_or(0);
+                let mut target_cell = 0;
+                if let Some(block) = doc.block_mut(pos.block) {
+                    block.kind = BlockKind::Table(Box::new(tbl));
+                    block.runs.clear();
+                    block.plain = plain;
+                    block.raw = None;
+                    target_cell = block
+                        .kind
+                        .as_table()
+                        .and_then(|t| find_cell_at(t, 1, 0))
+                        .unwrap_or(0);
+                }
                 *caret = DocPos::new(pos.block, target_cell, 0);
                 return true;
             }

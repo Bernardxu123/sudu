@@ -1,0 +1,234 @@
+[prof] start pid=21428 auto=true
+[prof] t=    0.487ms  gpu.tuning                backend=vulkan power=low
+[prof] t=    0.674ms  main.session                 0.008ms  theme=0 size=[1120.0, 820.0] last_path=-
+[prof] t=    1.224ms  main.window_icon             0.384ms  decoded=true
+[prof] t=    1.526ms  theme.fonts.locate           0.155ms  sans=Font { family: Name("Microsoft YaHei UI"), weight: Normal, stretch: Normal, style: Normal } mono=Font { family: Name("Consolas"), weight: Normal, stretch: Normal, style: Normal }
+[prof] t=    1.668ms  main.setup                   1.022ms  main() entry -> iced::application(..).run()
+[prof] t=    1.843ms  run.enter                 handing control to iced
+[prof] t=    7.047ms  doc.io.read                  0.777ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=   13.076ms  table.parse                  0.111ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   13.220ms  table.parse                  0.050ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   13.352ms  table.parse                  0.069ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   13.443ms  table.parse                  0.028ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=   13.569ms  table.parse                  0.059ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   13.659ms  table.parse                  0.025ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=   13.792ms  table.parse                  0.069ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   13.909ms  table.parse                  0.037ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   14.031ms  table.parse                  0.060ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   14.122ms  table.parse                  0.021ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   14.274ms  table.parse                  0.094ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   14.354ms  table.parse                  0.017ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   14.482ms  table.parse                  0.069ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   14.570ms  table.parse                  0.022ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   14.702ms  table.parse                  0.076ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   14.829ms  table.parse                  0.020ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   14.962ms  table.parse                  0.067ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   15.045ms  table.parse                  0.018ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   15.195ms  table.parse                  0.092ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   15.291ms  table.parse                  0.027ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   27.904ms  doc.parse                   17.377ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=  234.101ms  app.view#1                renderer + font system ready
+[prof] t=  317.736ms  table.render                 1.631ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t=  318.189ms  doc.layout#1.shape           5.976ms  range=0..19 blocks=5285 width=760.0
+[prof] t=  318.226ms  doc.layout#1                 6.013ms  height=400651.0
+[prof] t=  344.935ms  window.opened             winit window created
+[prof] t=  345.965ms  image.decode                 0.903ms  key=D:\AI\杂\素读\tools\../assets/icon-preview.png target_w=1520 ok=true
+[prof] t=  353.955ms  image.decode                 7.811ms  key=D:\AI\杂\素读\tools\../docs/settings.png target_w=1520 ok=true
+[prof] t=  429.375ms  window.first_redraw       TTFF=406.791ms (event timestamp)
+[prof] t=  429.423ms  auto.scroll               down 120 x 96px then up 60 x 138px
+[prof] t=  562.350ms  table.render                 2.517ms  block=47 rows=12 cols=8 cells=96 width=760.0 total_w=760.0
+[prof] t=  632.027ms  image.decode                 5.208ms  key=D:\AI\杂\素读\tools\../docs/reading.png target_w=1520 ok=true
+[prof] t=  746.235ms  image.decode                 0.144ms  key=D:\AI\杂\素读\tools\../assets/icons/settings.svg target_w=1520 ok=true
+[prof] t= 1033.687ms  image.decode                 5.963ms  key=D:\AI\杂\素读\tools\../docs/night.png target_w=1520 ok=true
+[prof] t= 1215.202ms  table.render                 1.876ms  block=81 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 1810.989ms  image.decode                 0.611ms  key=D:\AI\杂\素读\tools\../assets/icon-256.png target_w=1520 ok=true
+[prof] t= 1894.941ms  table.render                 2.431ms  block=115 rows=12 cols=8 cells=96 width=760.0 total_w=760.0
+[prof] t= 3414.612ms  find.full_text               0.849ms  query="的" source_bytes=1048671 blocks=5285 matches=3359
+[prof] t= 3426.070ms  jump.applied              block=1 y=70.0 dest=62.0
+[prof] t= 3428.080ms  find.full_text               1.041ms  query="阅读" source_bytes=1048671 blocks=5285 matches=195
+[prof] t= 3446.153ms  jump.applied              block=14 y=2202.0 dest=2194.0
+[prof] t= 3446.560ms  find.full_text               0.360ms  query="Table" source_bytes=1048671 blocks=5285 matches=0
+[prof] t= 3465.136ms  find.full_text               0.616ms  query="中英文" source_bytes=1048671 blocks=5285 matches=172
+[prof] t= 3478.330ms  jump.applied              block=3 y=196.0 dest=188.0
+[prof] t= 3479.241ms  find.full_text               0.379ms  query="0123" source_bytes=1048671 blocks=5285 matches=836
+[prof] t= 3493.636ms  jump.applied              block=25 y=2823.0 dest=2815.0
+[prof] t= 3493.762ms  auto.search               query="0123" matches=836
+[prof] t= 3534.371ms  table.render                 3.168ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3535.281ms  auto.edit                 insert 40 chars in a mid-document block
+[prof] t= 3546.424ms  jump.applied              block=2642 y=207085.0 dest=207077.0
+[prof] t= 3560.075ms  edit.action                  0.327ms  blocks=5285 changed=true
+[prof] t= 3560.542ms  edit.view                    0.027ms  app.view
+[prof] t= 3560.863ms  edit.layout                  0.123ms  widget.layout
+[prof] t= 3561.010ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 3578.878ms  edit.action                  0.168ms  blocks=5285 changed=true
+[prof] t= 3578.961ms  edit.view                    0.016ms  app.view
+[prof] t= 3579.117ms  edit.layout                  0.074ms  widget.layout
+[prof] t= 3579.441ms  edit.draw                    0.006ms  widget.draw
+[prof] t= 3593.040ms  edit.action                  0.264ms  blocks=5285 changed=true
+[prof] t= 3593.144ms  edit.view                    0.025ms  app.view
+[prof] t= 3593.353ms  edit.layout                  0.106ms  widget.layout
+[prof] t= 3593.676ms  edit.draw                    0.012ms  widget.draw
+[prof] t= 3613.106ms  edit.action                  0.165ms  blocks=5285 changed=true
+[prof] t= 3613.579ms  edit.view                    0.013ms  app.view
+[prof] t= 3613.739ms  edit.layout                  0.076ms  widget.layout
+[prof] t= 3613.876ms  edit.draw                    0.010ms  widget.draw
+[prof] t= 3626.495ms  edit.action                  0.296ms  blocks=5285 changed=true
+[prof] t= 3626.606ms  edit.view                    0.028ms  app.view
+[prof] t= 3626.859ms  edit.layout                  0.134ms  widget.layout
+[prof] t= 3627.020ms  edit.draw                    0.012ms  widget.draw
+[prof] t= 3644.636ms  edit.action                  0.192ms  blocks=5285 changed=true
+[prof] t= 3644.722ms  edit.view                    0.013ms  app.view
+[prof] t= 3644.897ms  edit.layout                  0.087ms  widget.layout
+[prof] t= 3645.200ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 3659.903ms  edit.action                  0.232ms  blocks=5285 changed=true
+[prof] t= 3659.996ms  edit.view                    0.019ms  app.view
+[prof] t= 3660.226ms  edit.layout                  0.126ms  widget.layout
+[prof] t= 3661.402ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 3678.504ms  edit.action                  0.688ms  blocks=5285 changed=true
+[prof] t= 3678.669ms  edit.view                    0.020ms  app.view
+[prof] t= 3678.873ms  edit.layout                  0.101ms  widget.layout
+[prof] t= 3679.401ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 3693.380ms  edit.action                  0.407ms  blocks=5285 changed=true
+[prof] t= 3693.512ms  edit.view                    0.030ms  app.view
+[prof] t= 3693.859ms  edit.layout                  0.195ms  widget.layout
+[prof] t= 3694.052ms  edit.draw                    0.014ms  widget.draw
+[prof] t= 3712.427ms  edit.action                  0.360ms  blocks=5285 changed=true
+[prof] t= 3712.538ms  edit.view                    0.024ms  app.view
+[prof] t= 3712.832ms  edit.layout                  0.164ms  widget.layout
+[prof] t= 3713.294ms  edit.draw                    0.020ms  widget.draw
+[prof] t= 3728.376ms  edit.action                  0.507ms  blocks=5285 changed=true
+[prof] t= 3728.547ms  edit.view                    0.037ms  app.view
+[prof] t= 3728.885ms  edit.layout                  0.176ms  widget.layout
+[prof] t= 3729.075ms  edit.draw                    0.013ms  widget.draw
+[prof] t= 3745.765ms  edit.action                  0.493ms  blocks=5285 changed=true
+[prof] t= 3745.891ms  edit.view                    0.029ms  app.view
+[prof] t= 3746.202ms  edit.layout                  0.162ms  widget.layout
+[prof] t= 3746.367ms  edit.draw                    0.012ms  widget.draw
+[prof] t= 3759.994ms  edit.action                  0.259ms  blocks=5285 changed=true
+[prof] t= 3760.084ms  edit.view                    0.015ms  app.view
+[prof] t= 3760.303ms  edit.layout                  0.117ms  widget.layout
+[prof] t= 3760.651ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 3777.019ms  edit.action                  0.327ms  blocks=5285 changed=true
+[prof] t= 3777.121ms  edit.view                    0.023ms  app.view
+[prof] t= 3777.369ms  edit.layout                  0.136ms  widget.layout
+[prof] t= 3777.594ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 3796.082ms  edit.action                  0.299ms  blocks=5285 changed=true
+[prof] t= 3796.161ms  edit.view                    0.016ms  app.view
+[prof] t= 3796.349ms  edit.layout                  0.099ms  widget.layout
+[prof] t= 3796.632ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 3811.208ms  edit.action                  0.400ms  blocks=5285 changed=true
+[prof] t= 3811.344ms  edit.view                    0.031ms  app.view
+[prof] t= 3811.673ms  edit.layout                  0.197ms  widget.layout
+[prof] t= 3812.201ms  edit.view                    0.030ms  app.view
+[prof] t= 3812.293ms  edit.layout                  0.003ms  widget.layout
+[prof] t= 3812.415ms  edit.draw                    0.013ms  widget.draw
+[prof] t= 3835.417ms  edit.action                  0.627ms  blocks=5285 changed=true
+[prof] t= 3835.541ms  edit.view                    0.029ms  app.view
+[prof] t= 3836.100ms  edit.layout                  0.408ms  widget.layout
+[prof] t= 3836.573ms  edit.draw                    0.022ms  widget.draw
+[prof] t= 3843.133ms  edit.action                  0.339ms  blocks=5285 changed=true
+[prof] t= 3843.256ms  edit.view                    0.029ms  app.view
+[prof] t= 3843.646ms  edit.layout                  0.260ms  widget.layout
+[prof] t= 3843.898ms  edit.draw                    0.013ms  widget.draw
+[prof] t= 3860.179ms  edit.action                  0.230ms  blocks=5285 changed=true
+[prof] t= 3860.271ms  edit.view                    0.020ms  app.view
+[prof] t= 3860.531ms  edit.layout                  0.164ms  widget.layout
+[prof] t= 3860.659ms  edit.draw                    0.010ms  widget.draw
+[prof] t= 3878.802ms  edit.action                  0.189ms  blocks=5285 changed=true
+[prof] t= 3878.885ms  edit.view                    0.016ms  app.view
+[prof] t= 3879.061ms  edit.layout                  0.091ms  widget.layout
+[prof] t= 3879.211ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 3893.337ms  edit.action                  0.303ms  blocks=5285 changed=true
+[prof] t= 3893.439ms  edit.view                    0.021ms  app.view
+[prof] t= 3893.693ms  edit.layout                  0.141ms  widget.layout
+[prof] t= 3893.827ms  edit.draw                    0.010ms  widget.draw
+[prof] t= 3911.936ms  edit.action                  0.221ms  blocks=5285 changed=true
+[prof] t= 3912.021ms  edit.view                    0.015ms  app.view
+[prof] t= 3912.223ms  edit.layout                  0.107ms  widget.layout
+[prof] t= 3912.506ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 3927.949ms  edit.action                  0.497ms  blocks=5285 changed=true
+[prof] t= 3928.093ms  edit.view                    0.034ms  app.view
+[prof] t= 3928.489ms  edit.layout                  0.231ms  widget.layout
+[prof] t= 3928.726ms  edit.draw                    0.021ms  widget.draw
+[prof] t= 3947.085ms  edit.action                  0.169ms  blocks=5285 changed=true
+[prof] t= 3947.160ms  edit.view                    0.013ms  app.view
+[prof] t= 3947.366ms  edit.layout                  0.125ms  widget.layout
+[prof] t= 3947.568ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 3959.614ms  edit.action                  0.267ms  blocks=5285 changed=true
+[prof] t= 3959.705ms  edit.view                    0.019ms  app.view
+[prof] t= 3959.941ms  edit.layout                  0.134ms  widget.layout
+[prof] t= 3960.072ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 3978.407ms  edit.action                  0.594ms  blocks=5285 changed=true
+[prof] t= 3978.493ms  edit.view                    0.014ms  app.view
+[prof] t= 3978.674ms  edit.layout                  0.097ms  widget.layout
+[prof] t= 3978.801ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 3993.262ms  edit.action                  0.218ms  blocks=5285 changed=true
+[prof] t= 3993.355ms  edit.view                    0.016ms  app.view
+[prof] t= 3993.591ms  edit.layout                  0.141ms  widget.layout
+[prof] t= 3994.056ms  edit.draw                    0.011ms  widget.draw
+[prof] t= 4011.165ms  edit.action                  0.187ms  blocks=5285 changed=true
+[prof] t= 4011.247ms  edit.view                    0.015ms  app.view
+[prof] t= 4011.426ms  edit.layout                  0.098ms  widget.layout
+[prof] t= 4011.677ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 4026.391ms  edit.action                  0.245ms  blocks=5285 changed=true
+[prof] t= 4026.488ms  edit.view                    0.021ms  app.view
+[prof] t= 4026.722ms  edit.layout                  0.136ms  widget.layout
+[prof] t= 4026.890ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 4045.962ms  edit.action                  0.176ms  blocks=5285 changed=true
+[prof] t= 4046.036ms  edit.view                    0.013ms  app.view
+[prof] t= 4046.217ms  edit.layout                  0.099ms  widget.layout
+[prof] t= 4046.324ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 4059.438ms  edit.action                  0.328ms  blocks=5285 changed=true
+[prof] t= 4059.561ms  edit.view                    0.023ms  app.view
+[prof] t= 4059.798ms  edit.layout                  0.136ms  widget.layout
+[prof] t= 4059.982ms  edit.draw                    0.010ms  widget.draw
+[prof] t= 4079.085ms  edit.action                  0.172ms  blocks=5285 changed=true
+[prof] t= 4079.161ms  edit.view                    0.012ms  app.view
+[prof] t= 4079.364ms  edit.layout                  0.120ms  widget.layout
+[prof] t= 4079.703ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 4092.890ms  edit.action                  0.245ms  blocks=5285 changed=true
+[prof] t= 4092.987ms  edit.view                    0.024ms  app.view
+[prof] t= 4093.223ms  edit.layout                  0.138ms  widget.layout
+[prof] t= 4093.407ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 4111.264ms  edit.action                  0.183ms  blocks=5285 changed=true
+[prof] t= 4111.342ms  edit.view                    0.014ms  app.view
+[prof] t= 4111.527ms  edit.layout                  0.103ms  widget.layout
+[prof] t= 4111.813ms  edit.draw                    0.008ms  widget.draw
+[prof] t= 4126.576ms  edit.action                  0.256ms  blocks=5285 changed=true
+[prof] t= 4126.735ms  edit.view                    0.019ms  app.view
+[prof] t= 4126.972ms  edit.layout                  0.138ms  widget.layout
+[prof] t= 4127.202ms  edit.draw                    0.009ms  widget.draw
+[prof] t= 4144.644ms  edit.action                  0.542ms  blocks=5285 changed=true
+[prof] t= 4144.726ms  edit.view                    0.015ms  app.view
+[prof] t= 4144.914ms  edit.layout                  0.105ms  widget.layout
+[prof] t= 4145.031ms  edit.draw                    0.006ms  widget.draw
+[prof] t= 4159.842ms  edit.action                  0.263ms  blocks=5285 changed=true
+[prof] t= 4159.936ms  edit.view                    0.018ms  app.view
+[prof] t= 4160.182ms  edit.layout                  0.142ms  widget.layout
+[prof] t= 4160.374ms  edit.draw                    0.011ms  widget.draw
+[prof] t= 4177.857ms  edit.action                  0.303ms  blocks=5285 changed=true
+[prof] t= 4177.977ms  edit.view                    0.015ms  app.view
+[prof] t= 4178.182ms  edit.layout                  0.118ms  widget.layout
+[prof] t= 4178.371ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 4193.001ms  edit.action                  0.314ms  blocks=5285 changed=true
+[prof] t= 4193.093ms  edit.view                    0.018ms  app.view
+[prof] t= 4193.331ms  edit.layout                  0.144ms  widget.layout
+[prof] t= 4193.499ms  edit.draw                    0.012ms  widget.draw
+[prof] t= 4210.553ms  edit.action                  0.200ms  blocks=5285 changed=true
+[prof] t= 4210.632ms  edit.view                    0.015ms  app.view
+[prof] t= 4210.894ms  edit.layout                  0.146ms  widget.layout
+[prof] t= 4211.001ms  edit.draw                    0.007ms  widget.draw
+[prof] t= 4245.041ms  auto.edit.done            block=0 dirty=true
+[prof] stat   frames.view+layout+draw   n=   224  p50=   0.09ms  p99=   1.12ms  max=   2.70ms
+[prof] stat   frames.scroll             n=   208  p50=   0.09ms  p99=   1.12ms  max=   2.70ms
+[prof] stat   frame_interval            n=   213  p50=  16.76ms  p99=  24.14ms  max=  24.82ms
+[prof] stat   frames.edit_keystroke     n=    40  p50=   0.92ms  p99=   1.84ms  max=   1.84ms
+[prof] stat   frames.edit_wait          n=    41  p50=   0.38ms  p99=   1.36ms  max=   1.36ms
+[prof] stat   frames.edit_frame         n=    40  p50=   0.53ms  p99=   1.48ms  max=   1.48ms
+[prof] stat   table.re-render            n=     9  top: block13=2 block115=1 block81=1 block64=1 block30=1 block47=1
+[prof] agg    doc.parse               n=     1  total=   17.344ms  avg=  17.344ms
+[prof] agg    table.parse             n=    20  total=    1.024ms  avg=   0.051ms
+[prof] agg    table.render            n=     9  total=   13.560ms  avg=   1.507ms
+[prof] agg    text.shape              n=  1377  total=   87.275ms  avg=   0.063ms
+[prof] agg    image.decode            n=     6  total=   20.480ms  avg=   3.413ms
+[prof] agg    find                    n=     5  total=    3.227ms  avg=   0.645ms

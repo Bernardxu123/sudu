@@ -3,15 +3,16 @@ use iced::widget::Id as WidgetId;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct Doc {
-    pub blocks: Vec<Block>,
+    pub blocks: Vec<Arc<Block>>,
     pub headings: Vec<Heading>,
     pub frontmatter: Option<String>,
     pub path: Option<PathBuf>,
     #[allow(dead_code)]
-    pub source: std::sync::Arc<str>,
+    pub source: Arc<str>,
     pub words: usize,
     pub lines: usize,
 }
@@ -37,6 +38,16 @@ impl Block {
             return None;
         }
         Some(&source[range.start..end])
+    }
+}
+
+impl Doc {
+    pub fn block(&self, index: usize) -> Option<&Block> {
+        self.blocks.get(index).map(|block| block.as_ref())
+    }
+
+    pub fn block_mut(&mut self, index: usize) -> Option<&mut Block> {
+        self.blocks.get_mut(index).map(Arc::make_mut)
     }
 }
 
@@ -166,8 +177,8 @@ pub fn parse(text: &str, path: Option<&Path>) -> Doc {
 }
 
 pub fn rebuild_metadata(doc: &mut Doc) {
-    doc.headings.clear();
     for (index, block) in doc.blocks.iter_mut().enumerate() {
+        let block = Arc::make_mut(block);
         block.id = WidgetId::from(format!("block-{index}"));
         if let BlockKind::Table(table) = &mut block.kind {
             table.refresh_plain();
@@ -175,24 +186,48 @@ pub fn rebuild_metadata(doc: &mut Doc) {
         } else {
             block.plain = block.runs.iter().map(|r| r.text.as_str()).collect();
         }
-        if let BlockKind::Heading(level) = block.kind {
-            let text = block.plain.trim().to_string();
-            let base = slugify(&text);
-            let mut slug = base.clone();
-            let mut suffix = 1;
-            while doc.headings.iter().any(|h| h.slug == slug) {
-                slug = format!("{base}-{suffix}");
-                suffix += 1;
-            }
-            doc.headings.push(Heading {
-                level,
-                text,
-                block: index,
-                slug,
-            });
-        }
     }
+    rebuild_headings(doc);
     doc.words = count_words(&doc.blocks);
+}
+
+pub fn apply_inline_edit(doc: &mut Doc, index: usize, words_delta: isize) {
+    doc.words = (doc.words as isize + words_delta).max(0) as usize;
+    let is_heading = matches!(
+        doc.blocks.get(index).map(|block| &block.kind),
+        Some(BlockKind::Heading(_))
+    );
+    if is_heading || doc.headings.iter().any(|heading| heading.block == index) {
+        rebuild_headings(doc);
+    }
+}
+
+fn rebuild_headings(doc: &mut Doc) {
+    let blocks: Vec<(usize, u8, String)> = doc
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| match block.kind {
+            BlockKind::Heading(level) => Some((index, level, block.plain.trim().to_string())),
+            _ => None,
+        })
+        .collect();
+    doc.headings.clear();
+    for (index, level, text) in blocks {
+        let base = slugify(&text);
+        let mut slug = base.clone();
+        let mut suffix = 1;
+        while doc.headings.iter().any(|heading| heading.slug == slug) {
+            slug = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        doc.headings.push(Heading {
+            level,
+            text,
+            block: index,
+            slug,
+        });
+    }
 }
 
 pub fn serialize(doc: &Doc) -> String {
@@ -965,13 +1000,14 @@ impl<'a> Builder<'a> {
 
     fn finish_all(mut self, source: &str) -> Doc {
         self.finish();
-        let words = count_words(&self.blocks);
+        let blocks: Vec<Arc<Block>> = self.blocks.into_iter().map(Arc::new).collect();
+        let words = count_words(&blocks);
         Doc {
-            blocks: self.blocks,
+            blocks,
             headings: self.headings,
             frontmatter: self.frontmatter,
             path: self.path.map(Path::to_path_buf),
-            source: std::sync::Arc::from(source),
+            source: Arc::from(source),
             words,
             lines: source.lines().count(),
         }
@@ -1301,22 +1337,24 @@ fn find_matches_in_str(
     }
 }
 
-pub fn count_words(blocks: &[Block]) -> usize {
+pub fn count_words(blocks: &[Arc<Block>]) -> usize {
+    blocks.iter().map(|block| count_words_in(&block.plain)).sum()
+}
+
+pub fn count_words_in(text: &str) -> usize {
     let mut count = 0;
     let mut in_word = false;
-    for block in blocks {
-        for ch in block.plain.chars() {
-            if is_cjk(ch) {
+    for ch in text.chars() {
+        if is_cjk(ch) {
+            count += 1;
+            in_word = false;
+        } else if ch.is_alphanumeric() {
+            if !in_word {
                 count += 1;
-                in_word = false;
-            } else if ch.is_alphanumeric() {
-                if !in_word {
-                    count += 1;
-                    in_word = true;
-                }
-            } else {
-                in_word = false;
+                in_word = true;
             }
+        } else {
+            in_word = false;
         }
     }
     count
@@ -1568,7 +1606,7 @@ mod tests {
         let mut doc = parse(md, None);
         assert!(doc.frontmatter.is_some());
         assert!(matches!(doc.blocks[1].kind, BlockKind::Image { .. }));
-        doc.blocks[2].raw = None;
+        Arc::make_mut(&mut doc.blocks[2]).raw = None;
         let saved = serialize(&doc);
         assert!(saved.contains("title: 测试"));
         assert!(saved.contains("![架构图](assets/%E5%9B%BE.png)"));

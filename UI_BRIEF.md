@@ -8,10 +8,10 @@
 ```
 src/
 ├─ main.rs          215  进程入口：GPU 默认配置、窗口设置、默认字体、run()
-├─ app.rs          2395  应用状态 App、Message、update、view 及各栏构造函数
-├─ doc_widget.rs   4073  主画布控件 DocWidget：虚拟化、layout/shaping、高亮、draw、命中测试
-├─ editor.rs       2015  编辑态模型：DocPos、选区、撤销栈、表格操作
-├─ doc.rs          1604  Markdown → Doc/Block/Run/Table，零分配查找、链接与图片路径解析
+├─ app.rs          2413  应用状态 App、Message、update、view 及各栏构造函数
+├─ doc_widget.rs   4143  主画布控件 DocWidget：虚拟化、layout/shaping、高亮、draw、命中测试
+├─ editor.rs       2043  编辑态模型：DocPos、选区、撤销栈、表格操作（按块写时复制）
+├─ doc.rs          1642  Markdown → Doc/Block/Run/Table（blocks 为 Arc<Block>），零分配查找
 ├─ table.rs        1713  表格解析（GFM + HTML colspan/rowspan）与序列化
 ├─ table_widget.rs  727  独立表格控件 TableView + 列宽分配 allocate_column_widths
 ├─ theme.rs         196  四套主题与字体选择
@@ -19,7 +19,7 @@ src/
 ├─ smooth.rs        152  滚轮平滑外壳 SmoothScroll
 ├─ offsets.rs        91  offset 采集 Operation（大纲跳转/滚动）
 ├─ session.rs       434  会话：上次文件、窗口位置、滚动比例
-└─ prof.rs          425  性能打点（SUDU_PROFILE，默认关闭）
+└─ prof.rs          430  性能打点（SUDU_PROFILE，默认关闭）
 ```
 
 依赖：iced 0.14（features: image-without-codecs, advanced, lazy, crisp, web-colors, svg, thread-pool；后端 wgpu，可选 tiny-skia）、pulldown-cmark 0.12、rfd 0.18、image 0.25、open 5。
@@ -198,9 +198,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for DocWidget<'_> {
 - **搜索高亮**：`SearchIndex` 按块给命中区间；`DocWidgetState` 在 layout 阶段用 `selection_rects` 算出块内矩形并缓存，`draw` 阶段只 `fill_quad`。文本 shaping 结果与搜索词无关——不要为了高亮再去改 span 颜色。
 - **图片**：`ImageStore::probe` 只读文件头（<0.05ms）拿宽高，立刻画出等尺寸占位；真实解码由 `DocAction::RequestImages` → 后台 `ImageJob` 完成，`draw` 只 `ImageStore::get`。任何路径都不允许在 layout/draw 里同步解码。
 - **表格**：整表在 `DocWidgetState.tables` 里按 `(doc_rev, 宽度, 字号, 主题)` 缓存；左对齐且不折行的单元格复用测宽那遍的 `Paragraph`。
+- **编辑写时复制**：`doc.blocks` 是 `Vec<Arc<Block>>`，改单个块一律用 `doc.block_mut(i)`（内部 `Arc::make_mut`，只克隆那一块），改完调 `doc::apply_inline_edit(doc, i, 字数增量)`；只有增删块这类结构变更才调 `doc::rebuild_metadata`（它重排 id、全量重算字数，别放进每次按键的路径）。
+- **滚动预排版**：可见带 ±900px 当帧排版；每帧最多 3 块、2ms 预算向前预排版；块离开可见带 ±4200px 才淘汰。
 
 ## 5. 改 UI 时必须知道的三个约束
 
 1. `Palette` 是 `Copy` 值，所有样式闭包按值捕获；新增颜色字段会波及全部四套主题与 `app.rs` 的样式闭包。
 2. 正文不是 iced 的 `text`，而是自绘控件 `DocWidget`：改正文外观要动 `draw_block_chrome` / `draw_shaped_text` / `draw_materialized_table`，改外观不影响布局，改间距/字号则会触发全量 `shaping`。
-3. 顶栏、侧栏、菜单、状态栏都是每帧重建的普通 iced 组件：在这里加动画或用 `lazy` 需自行验证帧耗时（当前 `view + layout + draw` 中位数 0.07ms、p99 5.4ms，见 PERF_BASELINE.md）。
+3. 顶栏、侧栏、菜单、状态栏都是每帧重建的普通 iced 组件：在这里加动画或用 `lazy` 需自行验证帧耗时（当前 `view + layout + draw` 中位数 0.10ms、p99 0.8ms，见 PERF_BASELINE.md）。

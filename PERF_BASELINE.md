@@ -406,3 +406,49 @@ RSS 上升是后端选择的结果（Vulkan + 低功耗首选走核显），不�
 - **滚动 p99 5.4 ms（目标 <2 ms）**：p99 尖峰仍来自"块进入视口时的一次性 shaping"（掉出 EVICT 带后重入）。要让 p99 进入 2 ms，需要在滚动时对入视口块做限帧预排版（每帧最多 N 块），这会改变滚动节奏，留给下一阶段。
 - **帧间隔 p99 23 ms**：已从 33 ms 降到 23 ms；距离"零丢帧"（p99 < 16.7 ms）还差约 1 帧的 jitter，主要是 GPU present 与后台解码线程的偶发争用。
 - **编辑单帧 4.6 ms**：`Arc::make_mut` 在 UI 树仍持有 `Arc<Doc>` 时会深拷贝整个文档（5,285 块）。本轮未改结构，属下一阶段（`Doc` 块级 `Arc` 共享或 `Rc<RefCell<Doc>>`）。
+
+## 10. Phase 1.5：两个结构热点收尾
+
+同分支 `perf/phase1-speedup`，Phase 1 结束时点（`f4e699f`）为基线，同一份 `tools/bench_1mb.md`、同一套 `SUDU_PROFILE_AUTO` 序列。
+量测口径：`pwsh -File tools/perf-run.ps1 -Runs 5`，取中位数；日志 `perf/phase15-final*_*.log`。
+
+### 10.1 编辑延迟：深拷贝 → 按块写时复制
+
+根因有三层，逐层剥掉才达标（`edit.action` = 一次按键在 update 里的总耗时，`edit_frame` = 随后的 view+layout+draw）：
+
+| 层级 | 问题 | 处理 | `edit.action` | `edit_frame` |
+| --- | --- | --- | --- | --- |
+| 起点（Phase 1） | 每次按键 `Doc::clone` + `rebuild_metadata` 全量重排 5,285 块（含 1 MiB 字数重扫） | — | — | 4.62 ms |
+| ① 结构 | `Doc.blocks: Vec<Block>`，`Arc::make_mut` 深拷贝全部块 | 改 `Vec<Arc<Block>>`；撤销快照也只存指针数组；`insert_text` 改走 `apply_inline_edit`（只更新字数增量与标题） | 0.12–0.15 ms | 4.38 ms（无变化） |
+| ② 缓存 | 每次 doc 变更清空表格/高亮缓存 | 只失效被编辑的那一块（结构性变更才全清） | 0.12 ms | 4.30 ms（无变化） |
+| ③ 布局 | `materialize_hint`（跳转遗留）每帧强制排版 16 个远端块，随即又被淘汰 —— 每帧重复 3.5 ms | hint 与编辑光标只在其与可见带重叠（±32 块）时才排版；编辑时清空 hint | 0.12 ms | **0.38–0.55 ms** |
+
+关键实测：① 单独并不够（`Doc::clone` 只占 0.1 ms），真正吃掉 3.5 ms 的是 ③ —— 40 帧里重复排版 640 个块。修掉后整轮 `text.shape` 从 1,576 次降到 1,339 次（且本轮编辑真正发生在文档中部），编辑帧从 4.6 ms 降到 0.4 ms。
+
+| 指标 | Phase 1 | Phase 1.5 | 变化 |
+| --- | --- | --- | --- |
+| 输入→呈现（`frames.edit_keystroke` p50） | 11.90 ms | **0.72–0.92 ms** | −93% |
+| 其中等待下一帧（`edit_wait` p50） | 7.04 ms | 0.22–0.35 ms | −96% |
+| 编辑帧 CPU（`edit_frame` p50） | 4.63 ms | **0.38–0.55 ms** | −91% |
+| 编辑帧 p99 | 5.97 ms | 0.83–1.48 ms | −83% |
+
+### 10.2 滚动 p99 与帧间隔
+
+| 指标 | Phase 1 | Phase 1.5 | 变化 |
+| --- | --- | --- | --- |
+| 滚动帧 p50（view+layout+draw） | 0.07 ms | 0.08–0.10 ms | 持平（多做了预排版） |
+| 滚动帧 p99 | 5.39 ms | **0.79–1.12 ms** | −82% |
+| 滚动帧 max | 5.77 ms | 2.70–4.21 ms | −35% |
+| frame_interval p99 | 23.21 ms | **20.6–24.1 ms** | −4% |
+| frame_interval max | 26.08 ms | 23.1–33.1 ms | 5 轮中 4 轮 ≤25 ms，1 轮出现 1 帧 33.1 ms（1/213 ≈ 0.5%） |
+| 常驻内存 RSS | 246.9 MB | 248.6–249.7 MB | +1%（淘汰带从 2.6k 增到 4.2k px） |
+
+做法的两条：`EVICT_PX` 2,600 → 4,200（滞回，滚过边缘不再立刻丢弃重排版）；`DocWidgetState::prefetch` 在滚动方向上按「每帧最多 3 块、2 ms 预算」把即将入屏的块提前排版，预算按块粒度结算，遇到表格这种 1–2 ms 的大块会自然停在预算边界。
+
+`frame_interval p99` 仍有 21–24 ms（vsync 16.7 ms）。它不再是"每帧都在丢"：5 轮 × 213 帧里只有 1 帧到达 33.1 ms（2 个周期），其余轮的 max 都在 23–25 ms，也就是 present 抖动而非 CPU 追赶（CPU 侧 p99 只有 0.8 ms）。试过 `ICED_PRESENT_MODE=no_vsync`（p99 12–14 ms，但无 vsync、可能撕裂，不作默认）、`mailbox`/`fifo_relaxed`（本机 Vulkan/核显建面失败，设成默认会启动不起来，未采用）。
+
+### 10.3 顺带修掉的跳转缺陷
+
+排查编辑延迟时发现：搜索/大纲跳转从不生效。原因是 `pending_jump` 被**先到的、`target_y` 为空的** `Message::Offsets`（`measure()` 的回包）消费掉，随后真正的跳转回包到达时已无待处理跳转。改为「拿到 y 才消费」，并在跳转时打一行 `jump.applied`。实测 `jump.applied block=2642 y=207085`，视口随即到 207077。
+
+遗留（本轮未修，已记录）：跳转落位后 1–2 帧视口被拉回顶部。探针证据：`jump.applied block=2642 dest=207077` → 滚动事件确实报告了 `207077` → 数毫秒后 `AdjustScrollY dy=128 current=0`，即那一刻滚动容器报告的偏移已经是 0，于是「保持内容不动」的补偿把视口留在了 128。是滚动容器在其内容高度/子树变化后偏移归零，还是高度估计修正，本轮没有定位到根因，单独列为下一项。
