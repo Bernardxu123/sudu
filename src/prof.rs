@@ -39,6 +39,7 @@ const SCROLL_WINDOW_NS: u64 = 200_000_000;
 thread_local! {
     static FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     static LAST_PRESENT: Cell<Option<Instant>> = const { Cell::new(None) };
+    static EDIT_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Copy)]
@@ -252,20 +253,43 @@ pub fn frame_begin() {
     if !on() {
         return;
     }
-    FRAME.with(|cell| cell.set(Some(Instant::now())));
+    let now = Instant::now();
+    EDIT_AT.with(|cell| {
+        if let Some(start) = cell.get() {
+            push_us(&EDIT_WAIT_US, now.saturating_duration_since(start));
+        }
+    });
+    FRAME.with(|cell| cell.set(Some(now)));
 }
 
 pub fn frame_end() {
     if !on() {
         return;
     }
+    let mut editing = false;
+    EDIT_AT.with(|cell| {
+        if let Some(start) = cell.take() {
+            editing = true;
+            push_us(&EDIT_US, start.elapsed());
+        }
+    });
     let Some(start) = FRAME.with(|cell| cell.take()) else {
         return;
     };
     let elapsed = start.elapsed();
     push_us(&FRAME_US, elapsed);
+    if editing {
+        push_us(&EDIT_FRAME_US, elapsed);
+    }
     if in_scroll_window() {
         push_us(&SCROLL_FRAME_US, elapsed);
+    }
+}
+
+#[inline]
+pub fn edit_input() {
+    if on() {
+        EDIT_AT.with(|cell| cell.set(Some(Instant::now())));
     }
 }
 
@@ -336,7 +360,10 @@ pub fn report_frames() {
     }
     paint("frames.view+layout+draw", &FRAME_US);
     paint("frames.scroll", &SCROLL_FRAME_US);
-    paint("frames.present_interval", &PRESENT_US);
+    paint("frame_interval", &PRESENT_US);
+    paint("frames.edit_keystroke", &EDIT_US);
+    paint("frames.edit_wait", &EDIT_WAIT_US);
+    paint("frames.edit_frame", &EDIT_FRAME_US);
     if let Some(map) = BLOCK_RENDERS.get() {
         if let Ok(map) = map.lock() {
             let mut top: Vec<(usize, u32)> = map.iter().map(|(k, v)| (*k, *v)).collect();
@@ -393,3 +420,6 @@ fn paint(name: &str, slot: &'static OnceLock<Mutex<Vec<u32>>>) {
 static FRAME_US: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
 static SCROLL_FRAME_US: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
 static PRESENT_US: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+static EDIT_US: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+static EDIT_WAIT_US: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+static EDIT_FRAME_US: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();

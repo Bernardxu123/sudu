@@ -1,0 +1,66 @@
+[prof] start pid=19740 auto=true
+[prof] t=    0.904ms  gpu.tuning                backend=vulkan power=low
+[prof] t=    1.097ms  main.session                 0.013ms  theme=0 size=[1120.0, 820.0] last_path=-
+[prof] t=    1.725ms  main.window_icon             0.457ms  decoded=true
+[prof] t=    2.047ms  theme.fonts.locate           0.179ms  sans=Font { family: Name("Microsoft YaHei UI"), weight: Normal, stretch: Normal, style: Normal } mono=Font { family: Name("Consolas"), weight: Normal, stretch: Normal, style: Normal }
+[prof] t=    2.181ms  main.setup                   1.117ms  main() entry -> iced::application(..).run()
+[prof] t=    2.349ms  run.enter                 handing control to iced
+[prof] t=    7.738ms  doc.io.read                  0.843ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=   13.961ms  table.parse                  0.112ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   14.112ms  table.parse                  0.048ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   14.240ms  table.parse                  0.066ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   14.325ms  table.parse                  0.026ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=   14.443ms  table.parse                  0.056ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   14.527ms  table.parse                  0.025ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=   14.653ms  table.parse                  0.065ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   14.765ms  table.parse                  0.036ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   14.878ms  table.parse                  0.056ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   14.964ms  table.parse                  0.020ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   15.108ms  table.parse                  0.090ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   15.184ms  table.parse                  0.016ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   15.303ms  table.parse                  0.066ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   15.388ms  table.parse                  0.023ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   15.515ms  table.parse                  0.072ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   15.624ms  table.parse                  0.018ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   15.744ms  table.parse                  0.061ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   15.821ms  table.parse                  0.017ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   15.961ms  table.parse                  0.087ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   16.104ms  table.parse                  0.038ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   26.289ms  doc.parse                   15.068ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=   37.797ms  app.view#1                renderer + font system ready
+[prof] t=  117.163ms  table.render                 1.468ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t=  117.467ms  doc.layout#1.shape           5.086ms  range=0..19 blocks=5285 width=760.0
+[prof] t=  117.501ms  doc.layout#1                 5.119ms  height=400651.0
+[prof] t=  138.602ms  window.opened             winit window created
+[prof] t=  139.083ms  image.decode                 0.453ms  key=D:\AI\杂\素读\tools\../assets/icon-preview.png target_w=1520 ok=true
+[prof] t=  144.125ms  image.decode                 4.937ms  key=D:\AI\杂\素读\tools\../docs/settings.png target_w=1520 ok=true
+[prof] t=  154.002ms  window.first_redraw       TTFF=139.675ms (event timestamp)
+[prof] t=  154.058ms  auto.scroll               down 120 x 96px then up 60 x 138px
+[prof] t=  692.740ms  image.decode                 5.522ms  key=D:\AI\杂\素读\tools\../docs/reading.png target_w=1520 ok=true
+[prof] t=  962.708ms  image.decode                 0.141ms  key=D:\AI\杂\素读\tools\../assets/icons/settings.svg target_w=1520 ok=true
+[prof] t= 1594.780ms  image.decode                 7.719ms  key=D:\AI\杂\素读\tools\../docs/night.png target_w=1520 ok=true
+[prof] t= 1922.368ms  table.render                 2.170ms  block=47 rows=12 cols=8 cells=96 width=760.0 total_w=760.0
+[prof] t= 3470.555ms  image.decode                 0.488ms  key=D:\AI\杂\素读\tools\../assets/icon-256.png target_w=1520 ok=true
+[prof] t= 3815.876ms  table.render                 1.507ms  block=81 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 7663.770ms  find.full_text               0.505ms  query="的" source_bytes=1048671 blocks=5285 matches=3359
+[prof] t= 7697.335ms  find.full_text               0.864ms  query="阅读" source_bytes=1048671 blocks=5285 matches=195
+[prof] t= 7762.790ms  find.full_text               0.778ms  query="Table" source_bytes=1048671 blocks=5285 matches=0
+[prof] t= 7804.455ms  find.full_text               0.622ms  query="中英文" source_bytes=1048671 blocks=5285 matches=172
+[prof] t= 7814.797ms  find.full_text               0.319ms  query="0123" source_bytes=1048671 blocks=5285 matches=836
+[prof] t= 7858.644ms  auto.search               query="0123" matches=836
+[prof] t= 7965.410ms  auto.edit                 insert 40 chars in a mid-document block
+[prof] t= 7969.910ms  table.render                 1.286ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 8744.840ms  auto.edit.done            block=2642 dirty=true
+[prof] stat   frames.view+layout+draw   n=   230  p50=   0.08ms  p99=   4.35ms  max=   5.08ms
+[prof] stat   frames.scroll             n=   211  p50=   0.07ms  p99=   4.28ms  max=   5.08ms
+[prof] stat   frame_interval            n=   210  p50=  41.65ms  p99=  72.75ms  max= 111.42ms
+[prof] stat   frames.edit_keystroke     n=    40  p50=  11.49ms  p99=  16.37ms  max=  16.37ms
+[prof] stat   frames.edit_wait          n=    41  p50=   7.55ms  p99=  12.47ms  max=  12.47ms
+[prof] stat   frames.edit_frame         n=    40  p50=   4.00ms  p99=   4.50ms  max=   4.50ms
+[prof] stat   table.re-render            n=     7  top: block13=2 block30=1 block64=1 block81=1 block98=1 block47=1
+[prof] agg    doc.parse               n=     1  total=   14.998ms  avg=  14.998ms
+[prof] agg    table.parse             n=    20  total=    0.988ms  avg=   0.049ms
+[prof] agg    table.render            n=     7  total=    8.160ms  avg=   1.166ms
+[prof] agg    text.shape              n=  1529  total=  189.649ms  avg=   0.124ms
+[prof] agg    image.decode            n=     6  total=   19.037ms  avg=   3.173ms
+[prof] agg    find                    n=     5  total=    3.074ms  avg=   0.615ms

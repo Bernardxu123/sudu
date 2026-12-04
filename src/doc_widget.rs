@@ -67,11 +67,41 @@ pub enum DocAction {
     FollowLink(Link),
     ScrollToY(f32),
     AdjustScrollY(f32),
+    RequestImages(Vec<(String, u32)>),
 }
 
-pub struct SearchView {
-    pub matches: Arc<Vec<TextMatch>>,
-    pub current: Option<usize>,
+pub struct SearchIndex {
+    matches: Arc<Vec<TextMatch>>,
+    spans: Vec<(u32, u32)>,
+}
+
+impl SearchIndex {
+    pub fn new(matches: Arc<Vec<TextMatch>>, blocks: usize) -> Self {
+        let mut spans = vec![(0u32, 0u32); blocks];
+        let mut index = 0usize;
+        while index < matches.len() {
+            let block = matches[index].block;
+            let start = index;
+            while index < matches.len() && matches[index].block == block {
+                index += 1;
+            }
+            if let Some(slot) = spans.get_mut(block) {
+                *slot = (start as u32, index as u32);
+            }
+        }
+        Self { matches, spans }
+    }
+
+    pub fn get(&self, index: usize) -> Option<&TextMatch> {
+        self.matches.get(index)
+    }
+
+    pub fn block_matches(&self, block: usize) -> &[TextMatch] {
+        match self.spans.get(block).copied() {
+            Some((start, end)) if start < end => &self.matches[start as usize..end as usize],
+            _ => &[],
+        }
+    }
 }
 
 pub struct DocWidget<'a> {
@@ -92,7 +122,8 @@ pub struct DocWidget<'a> {
     pub overlay_open: bool,
     pub caret: DocPos,
     pub anchor: Option<DocPos>,
-    pub search: Option<Arc<SearchView>>,
+    pub search: Option<Arc<SearchIndex>>,
+    pub search_current: Option<usize>,
     pub search_rev: u64,
     pub renders: Arc<AtomicU32>,
     pub on_action: Box<dyn Fn(DocAction) -> crate::app::Message + 'a>,
@@ -129,6 +160,7 @@ struct ShapedText {
 #[derive(Clone)]
 struct MaterializedCell {
     cell_idx: usize,
+    plain_range: std::ops::Range<usize>,
     row: usize,
     col: usize,
     colspan: usize,
@@ -164,13 +196,14 @@ enum BlockContent {
         checkbox_rect: Option<Rectangle>,
         checked: Option<bool>,
     },
-    Table(MaterializedTable),
+    Table(Arc<MaterializedTable>),
     Image {
-        image: CachedImage,
+        key: String,
         draw_rect: Rectangle,
         caption: Option<Paragraph>,
         caption_pos: Point,
         caption_text: String,
+        missing: Option<String>,
     },
     Rule {
         y_offset: f32,
@@ -182,8 +215,61 @@ struct CachedBlock {
     height: f32,
     measured_width: f32,
     material: Option<BlockContent>,
-    shaped_search_rev: u64,
     shaped_has_preedit: bool,
+}
+
+impl MaterializedTable {
+    fn cell_at(&self, offset: usize) -> Option<&MaterializedCell> {
+        let index = self
+            .cells
+            .partition_point(|cell| cell.plain_range.start <= offset);
+        let cell = self.cells.get(index.checked_sub(1)?)?;
+        (offset < cell.plain_range.end).then_some(cell)
+    }
+}
+
+impl BlockContent {
+    fn match_rects(&self, start: usize, end: usize) -> Vec<Rectangle> {
+        match self {
+            BlockContent::Text {
+                shaped, text_rect, ..
+            } => selection_rects(shaped, start, end)
+                .into_iter()
+                .map(|rect| {
+                    Rectangle::new(rect.position() + Vector::new(text_rect.x, text_rect.y), rect.size())
+                })
+                .collect(),
+            BlockContent::Table(table) => {
+                let Some(cell) = table.cell_at(start) else {
+                    return Vec::new();
+                };
+                let base = cell.plain_range.start;
+                let to = end.min(cell.plain_range.end).saturating_sub(base);
+                selection_rects(&cell.shaped, start.saturating_sub(base), to)
+                    .into_iter()
+                    .map(|rect| {
+                        Rectangle::new(
+                            rect.position() + Vector::new(cell.text_origin.x, cell.text_origin.y),
+                            rect.size(),
+                        )
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn search_rects(&self, view: &SearchIndex, block: usize) -> Vec<Rectangle> {
+        let matches = view.block_matches(block);
+        if matches.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for found in matches {
+            out.extend(self.match_rects(found.start, found.end));
+        }
+        out
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -242,6 +328,21 @@ pub struct DocWidgetState {
     goal_x: Option<f32>,
     preedit: Option<input_method::Preedit>,
     ime_opened: bool,
+    highlights: HashMap<usize, Arc<Vec<Rectangle>>>,
+    highlight_rev: u64,
+    current_match: Option<usize>,
+    current_block: Option<usize>,
+    current_rects: Vec<Rectangle>,
+    tables: HashMap<usize, CachedTable>,
+    resident: Vec<usize>,
+}
+
+struct CachedTable {
+    doc_rev: u64,
+    width_q: u16,
+    size_q: u16,
+    theme: usize,
+    table: Arc<MaterializedTable>,
 }
 
 impl DocWidgetState {
@@ -299,6 +400,13 @@ impl Default for DocWidgetState {
             goal_x: None,
             preedit: None,
             ime_opened: false,
+            highlights: HashMap::new(),
+            highlight_rev: u64::MAX,
+            current_match: None,
+            current_block: None,
+            current_rects: Vec::new(),
+            tables: HashMap::new(),
+            resident: Vec::new(),
         }
     }
 }
@@ -344,6 +452,13 @@ impl DocWidgetState {
         if !doc_replaced && !style_changed {
             return;
         }
+
+        self.highlights.clear();
+        self.current_match = None;
+        self.current_block = None;
+        self.current_rects.clear();
+        self.tables.clear();
+        self.resident.clear();
 
         if style_changed {
             for b in &mut self.blocks {
@@ -409,7 +524,6 @@ impl DocWidgetState {
                         ),
                         measured_width: 0.0,
                         material: None,
-                        shaped_search_rev: 0,
                         shaped_has_preedit: false,
                     })
                     .collect();
@@ -501,7 +615,6 @@ impl DocWidgetState {
             let cached = &self.blocks[idx];
             let needs_measure = (cached.measured_width - target_w).abs() > 0.5
                 || cached.material.is_none()
-                || cached.shaped_search_rev != widget.search_rev
                 || cached.shaped_has_preedit != want_preedit;
 
             if !needs_measure {
@@ -517,7 +630,14 @@ impl DocWidgetState {
                 None
             };
 
-            let (content, new_h) = materialize_block(widget, idx, block, target_w, preedit_payload);
+            let (content, new_h) = materialize_block(
+                widget,
+                idx,
+                block,
+                target_w,
+                preedit_payload,
+                &mut self.tables,
+            );
             let old_h = self.blocks[idx].height;
             let block_top = self.prefix_ys.get(idx).copied().unwrap_or(0.0);
             if track_delta_above && block_top < local_top && (new_h - old_h).abs() > 0.5 {
@@ -529,8 +649,10 @@ impl DocWidgetState {
             }
             self.blocks[idx].measured_width = target_w;
             self.blocks[idx].material = Some(content);
-            self.blocks[idx].shaped_search_rev = widget.search_rev;
             self.blocks[idx].shaped_has_preedit = want_preedit;
+            if let Err(position) = self.resident.binary_search(&idx) {
+                self.resident.insert(position, idx);
+            }
             widget.renders.fetch_add(1, Ordering::Relaxed);
         }
 
@@ -541,9 +663,67 @@ impl DocWidgetState {
     }
 
     fn evict_outside(&mut self, keep_start: usize, keep_end: usize, protected_block: Option<usize>) {
-        for (i, b) in self.blocks.iter_mut().enumerate() {
-            if (i < keep_start || i >= keep_end) && Some(i) != protected_block {
-                b.material = None;
+        let mut evicted: Vec<usize> = Vec::new();
+        self.resident.retain(|&index| {
+            let keep = (index >= keep_start && index < keep_end) || Some(index) == protected_block;
+            if !keep {
+                evicted.push(index);
+            }
+            keep
+        });
+        for index in evicted {
+            if let Some(block) = self.blocks.get_mut(index) {
+                block.material = None;
+            }
+        }
+    }
+
+    fn refresh_highlights(&mut self, widget: &DocWidget<'_>, start: usize, end: usize) {
+        if self.highlight_rev != widget.search_rev {
+            self.highlight_rev = widget.search_rev;
+            self.highlights.clear();
+            self.current_match = None;
+            self.current_block = None;
+            self.current_rects.clear();
+        }
+        let Some(view) = widget.search.as_ref() else {
+            self.highlights.clear();
+            self.current_block = None;
+            self.current_rects.clear();
+            return;
+        };
+        self.highlights.retain(|block, _| *block >= start && *block < end);
+        for index in start..end {
+            if self.highlights.contains_key(&index) {
+                continue;
+            }
+            let Some(content) = self
+                .blocks
+                .get(index)
+                .and_then(|block| block.material.as_ref())
+            else {
+                continue;
+            };
+            let rects = content.search_rects(view, index);
+            if !rects.is_empty() {
+                self.highlights.insert(index, Arc::new(rects));
+            }
+        }
+        if self.current_rects.is_empty() || self.current_match != widget.search_current {
+            self.current_match = widget.search_current;
+            self.current_block = None;
+            self.current_rects.clear();
+            if let Some(found) = widget.search_current.and_then(|index| view.get(index)) {
+                if let Some(content) = self
+                    .blocks
+                    .get(found.block)
+                    .and_then(|block| block.material.as_ref())
+                {
+                    self.current_rects = content.match_rects(found.start, found.end);
+                    if !self.current_rects.is_empty() {
+                        self.current_block = Some(found.block);
+                    }
+                }
             }
         }
     }
@@ -613,6 +793,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                 state.materialize_range(self, lo..hi, state.last_local_top, false);
             }
         }
+        state.refresh_highlights(self, range_start, range_end);
         if total.active() {
             static FIRST_LAYOUT: AtomicBool = AtomicBool::new(true);
             if FIRST_LAYOUT.swap(false, Ordering::Relaxed) {
@@ -672,6 +853,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
             (local_top - PRELOAD_PX).max(0.0),
             local_bottom + PRELOAD_PX,
         );
+        let request_range = visible_range.clone();
         let (height_changed, delta_above) =
             state.materialize_range(self, visible_range, local_top, true);
         if height_changed {
@@ -691,6 +873,24 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
             keep_range.end,
             self.editing.then_some(self.caret.block),
         );
+
+        let mut requests: Vec<(String, u32)> = Vec::new();
+        let target_width = (self.content_width * 2.0).clamp(320.0, 4096.0) as u32;
+        for index in request_range {
+            let Some(block) = self.doc.blocks.get(index) else {
+                continue;
+            };
+            let BlockKind::Image { alt, src } = &block.kind else {
+                continue;
+            };
+            let probe = self.images.probe(src, self.doc.path.as_deref(), alt);
+            if !probe.ready && probe.missing.is_none() {
+                requests.push((probe.key, target_width));
+            }
+        }
+        if !requests.is_empty() {
+            shell.publish((self.on_action)(DocAction::RequestImages(requests)));
+        }
 
         match event {
             Event::Window(window::Event::Focused) => {
@@ -904,17 +1104,29 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                     );
                 }
                 BlockContent::Image {
-                    image,
+                    key,
                     draw_rect,
                     caption,
                     caption_pos,
                     caption_text,
+                    missing,
                 } => {
                     let abs_rect = Rectangle::new(
                         Point::new(bounds.x + draw_rect.x, block_y + draw_rect.y),
                         draw_rect.size(),
                     );
-                    draw_cached_image(renderer, image, abs_rect, self.pal, viewport);
+                    match self.images.get(key) {
+                        Some(image) => {
+                            draw_cached_image(renderer, &image, abs_rect, self.pal, viewport)
+                        }
+                        None => draw_image_placeholder(
+                            renderer,
+                            abs_rect,
+                            missing.as_deref(),
+                            self.pal,
+                            viewport,
+                        ),
+                    }
                     if let Some(cap) = caption {
                         let _ = caption_text;
                         let origin = Point::new(bounds.x + caption_pos.x, block_y + caption_pos.y);
@@ -976,6 +1188,27 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                         });
                         use iced::advanced::text::Renderer as _;
                         renderer.fill_paragraph(&m_par, marker_pos, self.pal.muted, *viewport);
+                    }
+
+                    if let Some(rects) = state.highlights.get(&idx) {
+                        paint_search_rects(
+                            renderer,
+                            rects.as_slice(),
+                            bounds.x,
+                            block_y,
+                            self.pal.highlight,
+                            viewport,
+                        );
+                    }
+                    if state.current_block == Some(idx) {
+                        paint_search_rects(
+                            renderer,
+                            &state.current_rects,
+                            bounds.x,
+                            block_y,
+                            self.pal.highlight_current,
+                            viewport,
+                        );
                     }
 
                     let origin = Point::new(bounds.x + text_rect.x, block_y + text_rect.y);
@@ -1058,7 +1291,9 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                         } else {
                             None
                         },
-                        state,
+                        state.highlights.get(&idx).map(|rects| rects.as_slice()),
+                        (state.current_block == Some(idx))
+                            .then(|| state.current_rects.as_slice()),
                     );
 
                     if table_mat.total_w > bounds.width + 1.0 {
@@ -1806,9 +2041,6 @@ fn shape_runs(
     force_bold: bool,
     quote: bool,
     code_block: bool,
-    search: Option<&Arc<SearchView>>,
-    block_index: usize,
-    base_offset: usize,
     align_x: TextAlignment,
     wrapping: Wrapping,
     max_width: f32,
@@ -1824,40 +2056,11 @@ fn shape_runs(
 
     let mut owned_spans: Vec<Span<'static, Link, Font>> = Vec::new();
     let mut meta: Vec<SpanVisualMeta> = Vec::new();
-    let mut offset = base_offset;
 
     for (run, is_preedit) in &tagged_runs {
         combined_plain.push_str(&run.text);
-        let run_start = offset;
-        let run_end = offset + run.text.len();
-        let mut cuts = vec![run_start];
-        let mut matches_here: Vec<(usize, &TextMatch)> = Vec::new();
-        if preedit.is_none() {
-            if let Some(view) = search {
-                for (m_idx, found) in view.matches.iter().enumerate() {
-                    if found.block == block_index && found.start < run_end && found.end > run_start
-                    {
-                        cuts.push(found.start.max(run_start));
-                        cuts.push(found.end.min(run_end));
-                        matches_here.push((m_idx, found));
-                    }
-                }
-            }
-        }
-        cuts.push(run_end);
-        cuts.sort_unstable();
-        cuts.dedup();
-
-        for pair in cuts.windows(2) {
-            let start = pair[0];
-            let end = pair[1];
-            if start >= end {
-                continue;
-            }
-            let txt = &run.text[start - run_start..end - run_start];
-            if txt.is_empty() {
-                continue;
-            }
+        let txt = run.text.as_str();
+        if !txt.is_empty() {
             let mut font = if run.code || code_block {
                 mono_font
             } else {
@@ -1888,17 +2091,6 @@ fn shape_runs(
                     radius: 3.0.into(),
                 };
             }
-            if let Some((m_idx, _)) = matches_here
-                .iter()
-                .find(|(_, f)| f.start <= start && f.end >= end)
-            {
-                let current = search.and_then(|v| v.current) == Some(*m_idx);
-                highlight_bg = Some(if current {
-                    pal.highlight_current
-                } else {
-                    pal.highlight
-                });
-            }
 
             let mut sp = Span::new(txt.to_string())
                 .size(size)
@@ -1925,7 +2117,6 @@ fn shape_runs(
                 line_height: line_height_rel,
             });
         }
-        offset = run_end;
     }
 
     if owned_spans.is_empty() {
@@ -1987,27 +2178,24 @@ fn materialize_block(
     block: &Block,
     width: f32,
     preedit: Option<(usize, usize, &str)>,
+    tables: &mut HashMap<usize, CachedTable>,
 ) -> (BlockContent, f32) {
     match &block.kind {
         BlockKind::Rule => (BlockContent::Rule { y_offset: 10.0 }, 21.0),
         BlockKind::Image { alt, src } => {
-            let cached = widget
-                .images
-                .get_or_load(src, widget.doc.path.as_deref(), alt);
+            let probe = widget.images.probe(src, widget.doc.path.as_deref(), alt);
             let max_w = (width - 8.0).max(120.0);
-            let (disp_w, disp_h) = match &cached {
-                CachedImage::Raster { width: iw, height: ih, .. }
-                | CachedImage::Svg { width: iw, height: ih, .. } => {
-                    let iw = (*iw).max(1) as f32;
-                    let ih = (*ih).max(1) as f32;
-                    let scale = (max_w / iw).min(1.0).min(MAX_IMAGE_HEIGHT / ih);
-                    ((iw * scale).max(24.0), (ih * scale).max(24.0))
-                }
-                CachedImage::Placeholder(_) => (max_w.min(460.0), 72.0),
+            let (disp_w, disp_h) = if probe.missing.is_some() {
+                (max_w.min(460.0), 72.0)
+            } else {
+                let iw = probe.dims.width.max(1) as f32;
+                let ih = probe.dims.height.max(1) as f32;
+                let scale = (max_w / iw).min(1.0).min(MAX_IMAGE_HEIGHT / ih);
+                ((iw * scale).max(24.0), (ih * scale).max(24.0))
             };
             let draw_x = ((width - disp_w) * 0.5).max(0.0);
             let draw_rect = Rectangle::new(Point::new(draw_x, 6.0), Size::new(disp_w, disp_h));
-            let caption_str = if !alt.is_empty() && !matches!(cached, CachedImage::Placeholder(_)) {
+            let caption_str = if !alt.is_empty() && probe.missing.is_none() {
                 Some(alt.clone())
             } else if widget.editing {
                 Some(format!("![{}]({})", alt, src))
@@ -2039,17 +2227,49 @@ fn materialize_block(
             };
             (
                 BlockContent::Image {
-                    image: cached,
+                    key: probe.key,
                     draw_rect,
                     caption,
                     caption_pos,
                     caption_text,
+                    missing: probe.missing,
                 },
                 total_h.ceil(),
             )
         }
         BlockKind::Table(table) => {
-            let mat = materialize_table(widget, block_idx, table, width, preedit);
+            let width_q = (width * 2.0).round() as u16;
+            let size_q = (widget.size * 10.0).round() as u16;
+            let cached = tables.get(&block_idx).filter(|entry| {
+                entry.doc_rev == widget.doc_rev
+                    && entry.width_q == width_q
+                    && entry.size_q == size_q
+                    && entry.theme == widget.theme_idx
+                    && preedit.is_none()
+            });
+            let mat = match cached {
+                Some(entry) => entry.table.clone(),
+                None => {
+                    let materialized =
+                        Arc::new(materialize_table(widget, block_idx, table, width, preedit));
+                    if preedit.is_none() {
+                        if tables.len() >= 24 {
+                            tables.clear();
+                        }
+                        tables.insert(
+                            block_idx,
+                            CachedTable {
+                                doc_rev: widget.doc_rev,
+                                width_q,
+                                size_q,
+                                theme: widget.theme_idx,
+                                table: materialized.clone(),
+                            },
+                        );
+                    }
+                    materialized
+                }
+            };
             let has_scroll = mat.total_w > width + 1.0;
             let extra = if has_scroll { SCROLLBAR_HEIGHT + 4.0 } else { 0.0 };
             let total_h = 4.0 + mat.total_h + 4.0 + extra;
@@ -2101,9 +2321,6 @@ fn materialize_block(
                 force_bold,
                 quote,
                 code_block,
-                widget.search.as_ref(),
-                block_idx,
-                0,
                 TextAlignment::Left,
                 Wrapping::WordOrGlyph,
                 avail_w,
@@ -2157,6 +2374,8 @@ fn materialize_table(
     let mut pref_w = vec![min_empty_w; cols];
     let mut header_w = vec![min_empty_w; cols];
     let mut unb_widths = Vec::with_capacity(table.cells.len());
+    let mut natural = Vec::with_capacity(table.cells.len());
+    let mut measured: Vec<Option<ShapedText>> = Vec::with_capacity(table.cells.len());
 
     for (ci, cell) in table.cells.iter().enumerate() {
         let align_x = match cell.align {
@@ -2175,15 +2394,14 @@ fn materialize_table(
             cell.header,
             false,
             false,
-            None,
-            block_idx,
-            cell.plain_range.start,
             align_x,
             Wrapping::None,
             100_000.0,
             pre,
         );
         let need_w = unb.paragraph.min_bounds().width.ceil() + pad_x * 2.0 + 2.0;
+        natural.push(unb.paragraph.min_bounds().width.ceil());
+        measured.push(Some(unb));
         if cell.colspan == 1 && cell.col < cols {
             pref_w[cell.col] = pref_w[cell.col].max(need_w);
             if cell.header {
@@ -2242,24 +2460,25 @@ fn materialize_table(
             CellAlign::Right => TextAlignment::Right,
         };
         let pre = preedit.and_then(|(c, off, s)| (c == ci).then_some((off, s)));
-        let shaped = shape_runs(
-            &cell.runs,
-            size,
-            table_line,
-            widget.pal,
-            widget.body_font,
-            widget.mono_font,
-            cell.header,
-            false,
-            false,
-            widget.search.as_ref(),
-            block_idx,
-            cell.plain_range.start,
-            align_x,
-            Wrapping::WordOrGlyph,
-            inner_w,
-            pre,
-        );
+        let reuse = align_x == TextAlignment::Left && natural[ci] <= inner_w + 0.5;
+        let shaped = match measured.get_mut(ci).and_then(Option::take) {
+            Some(shaped) if reuse => shaped,
+            _ => shape_runs(
+                &cell.runs,
+                size,
+                table_line,
+                widget.pal,
+                widget.body_font,
+                widget.mono_font,
+                cell.header,
+                false,
+                false,
+                align_x,
+                Wrapping::WordOrGlyph,
+                inner_w,
+                pre,
+            ),
+        };
         if cell.rowspan == 1 && cell.row < rows {
             let h = shaped.paragraph.min_bounds().height.ceil() + pad_y * 2.0;
             row_heights[cell.row] = row_heights[cell.row].max(h);
@@ -2323,6 +2542,7 @@ fn materialize_table(
         };
         cells.push(MaterializedCell {
             cell_idx: ci,
+            plain_range: cell.plain_range.clone(),
             row: cell.row,
             col: cell.col,
             colspan: cell.colspan,
@@ -2565,36 +2785,75 @@ fn draw_cached_image(
             use iced::advanced::svg::Renderer as _;
             renderer.draw_svg(core_svg::Svg::new(handle.clone()), rect, clip);
         }
-        CachedImage::Placeholder(label) => {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: rect,
-                    border: Border {
-                        color: pal.border,
-                        width: 1.0,
-                        radius: 6.0.into(),
-                    },
-                    snap: true,
-                    ..Default::default()
-                },
-                pal.panel,
-            );
-            let par = Paragraph::with_text(iced::advanced::Text {
-                content: label.as_str(),
-                bounds: Size::new((rect.width - 20.0).max(40.0), rect.height),
-                size: iced::Pixels(13.5),
-                line_height: LineHeight::Relative(1.4),
-                font: Font::DEFAULT,
-                align_x: TextAlignment::Center,
-                align_y: iced::alignment::Vertical::Top,
-                shaping: Shaping::Auto,
-                wrapping: Wrapping::WordOrGlyph,
-            });
-            let ph = par.min_bounds().height;
-            let py = rect.y + ((rect.height - ph) * 0.5).max(8.0);
-            use iced::advanced::text::Renderer as _;
-            renderer.fill_paragraph(&par, Point::new(rect.x + 10.0, py), pal.muted, clip);
-        }
+    }
+}
+
+fn draw_image_placeholder(
+    renderer: &mut iced::Renderer,
+    rect: Rectangle,
+    label: Option<&str>,
+    pal: Palette,
+    viewport: &Rectangle,
+) {
+    let Some(clip) = rect.intersection(viewport) else {
+        return;
+    };
+    use iced::advanced::Renderer as _;
+    renderer.fill_quad(
+        renderer::Quad {
+            bounds: rect,
+            border: Border {
+                color: pal.border,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            snap: true,
+            ..Default::default()
+        },
+        pal.panel,
+    );
+    let Some(label) = label else {
+        return;
+    };
+    let par = Paragraph::with_text(iced::advanced::Text {
+        content: label,
+        bounds: Size::new((rect.width - 20.0).max(40.0), rect.height),
+        size: iced::Pixels(13.5),
+        line_height: LineHeight::Relative(1.4),
+        font: Font::DEFAULT,
+        align_x: TextAlignment::Center,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Auto,
+        wrapping: Wrapping::WordOrGlyph,
+    });
+    let height = par.min_bounds().height;
+    let y = rect.y + ((rect.height - height) * 0.5).max(8.0);
+    use iced::advanced::text::Renderer as _;
+    renderer.fill_paragraph(&par, Point::new(rect.x + 10.0, y), pal.muted, clip);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_search_rects(
+    renderer: &mut iced::Renderer,
+    rects: &[Rectangle],
+    x: f32,
+    y: f32,
+    color: Color,
+    viewport: &Rectangle,
+) {
+    use iced::advanced::Renderer as _;
+    for rect in rects {
+        let absolute = Rectangle::new(Point::new(x + rect.x, y + rect.y), rect.size());
+        let Some(clipped) = absolute.intersection(viewport) else {
+            continue;
+        };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: clipped,
+                ..Default::default()
+            },
+            color,
+        );
     }
 }
 
@@ -2707,7 +2966,8 @@ fn draw_materialized_table(
     active_cell: Option<usize>,
     caret_offset: Option<usize>,
     hovered_link: Option<(UnitId, usize)>,
-    _state: &DocWidgetState,
+    highlights: Option<&[Rectangle]>,
+    current_highlights: Option<&[Rectangle]>,
 ) {
     use iced::advanced::Renderer as _;
     renderer.start_layer(clip_rect);
@@ -2855,6 +3115,20 @@ fn draw_materialized_table(
         },
         Color::TRANSPARENT,
     );
+
+    if let Some(rects) = highlights {
+        paint_search_rects(renderer, rects, origin.x, origin.y, pal.highlight, &clip_rect);
+    }
+    if let Some(rects) = current_highlights {
+        paint_search_rects(
+            renderer,
+            rects,
+            origin.x,
+            origin.y,
+            pal.highlight_current,
+            &clip_rect,
+        );
+    }
 
     for cell in &table.cells {
         let cell_origin = Point::new(origin.x + cell.text_origin.x, origin.y + cell.text_origin.y);
@@ -3775,6 +4049,7 @@ mod tests {
             caret: DocPos::new(0, 0, 0),
             anchor: None,
             search: None,
+            search_current: None,
             search_rev: 0,
             renders: Arc::new(AtomicU32::new(0)),
             on_action: Box::new(|_| crate::app::Message::Noop),

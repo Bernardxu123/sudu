@@ -61,7 +61,8 @@
 | `doc.layout#1` / `.shape` | `src/doc_widget.rs:579` | 首屏 layout 总耗时 / 从 layout 入口到首次 `materialize_range` 结束（含 `sync` + shaping + 表格 + 图片解码） |
 | `window.first_redraw` | `src/prof.rs:present_at` | TTFF：取自 `iced::window::frames()` 事件的 `Instant` 时间戳 |
 | `frames.view+layout+draw` | `src/app.rs:1147` → `src/doc_widget.rs:844` | 单帧 CPU 成本；与滚动输入 200ms 内的帧单独统计为 `frames.scroll` |
-| `frames.present_interval` | 同上 | 相邻两次重绘事件的间隔（含 vsync 等待），滚动期间统计 |
+| `frame_interval` | `src/prof.rs:present_at` | 相邻两次重绘事件的间隔（含 vsync 等待），滚动期间统计；wgpu 与 tiny 都会输出 |
+| `frames.edit_keystroke` / `.edit_wait` / `.edit_frame` | `src/app.rs:706`、`src/prof.rs:frame_begin` | 输入→呈现总延迟 / 其中等待下一帧的时间 / 该帧 `view+layout+draw` 的 CPU 成本 |
 | `find.full_text` | `src/app.rs:981` | `doc::find_matches` 单次耗时与命中数 |
 | `table.parse` / `table.render` | `src/table.rs:42`、`324`；`src/doc_widget.rs:2140` | 表格解析 / 表格排版（含每格两次 shaping） |
 | `text.shape` / `image.decode` | `src/doc_widget.rs:1799`；`src/images.rs:38` | shaping 调用次数与耗时；图片解码 |
@@ -347,3 +348,61 @@ session 读取 0.03ms、图标 PNG 解码 0.5ms、文档读取+解析 21ms：合
 [prof] t=  165.634ms  window.first_redraw                  TTFF=152.331ms (event timestamp)
 [prof] stat   frames.present_interval   n=   186  p50=  43.01ms  p99=  72.73ms  max=  96.88ms
 ```
+
+## 9. Phase 1 优化前后完整对比表
+
+分支 `perf/phase1-speedup`，基线 `79a3ac7`，优化后同一台机器、同一份 `tools/bench_1mb.md`、同一套 `SUDU_PROFILE_AUTO` 压测序列（滚动 180 帧 → 5 次 Ctrl+F → 中段插入 40 字）。
+统计口径：`pwsh -File tools/perf-run.ps1 -Runs 5`，取中位数；日志见 `perf/final-wgpu_*.log`、`perf/final-tiny_*.log`、`perf/mx-*.log`。
+
+### 9.1 总表
+
+| 指标 | wgpu 前（Phase 0） | wgpu 后 | 变化 | tiny-skia 前 | tiny-skia 后 | 变化 |
+| --- | --- | --- | --- | --- | --- | --- |
+| TTFF | 899 ms | **380 ms** | −58% | 167 ms | **140 ms** | −16% |
+| 文档解析（1 MiB） | 20.5 ms | **15.2 ms** | −26% | 18.3 ms | **14.8 ms** | −19% |
+| 首屏 layout（19 块） | 13.6 ms | **5.2 ms** | −62% | 11.6 ms | **5.2 ms** | −55% |
+| 滚动帧 p50（view+layout+draw） | 0.12 ms | **0.07 ms** | −42% | 0.12 ms | **0.08 ms** | −33% |
+| 滚动帧 p99 | 6.59 ms | **5.39 ms** | −18% | 5.37 ms | **4.35 ms** | −19% |
+| 滚动帧 max | 10.4 ms | **5.77 ms** | −45% | 9.7 ms | **5.28 ms** | −46% |
+| frame_interval p50 | 16.68 ms | 16.62 ms | vsync 锁定 | 43.0 ms | **41.6 ms** | CPU 光栅化仍为 ~24fps |
+| frame_interval p99 | 33.15 ms | **23.21 ms** | −30%（丢帧率显著下降） | 72.7 ms | **73.2 ms** | 持平 |
+| Ctrl+F 单次查找 | 10.0 ms | **0.49 ms** | −95% | — | 0.61 ms | — |
+| 编辑敲字（输入→呈现） | 未测 | **11.9 ms**（等待 7.0 + 帧 4.6） | — | 未测 | **11.9 ms**（等待 7.9 + 帧 3.9） | — |
+| 编辑单帧 CPU | 未测 | **4.63 ms** | — | 未测 | 3.94 ms | — |
+| 常驻内存 RSS | 235 MB | 246.9 MB | +5%（换用 iGPU Vulkan 后端） | 59 MB | 59.9 MB | 持平 |
+
+RSS 上升是后端选择的结果（Vulkan + 低功耗首选走核显），不是优化引入的泄漏；`SUDU_GPU=off` 时仍为 236 MB。
+
+### 9.2 后端矩阵（优化后代码，n=3，中位数）
+
+| 配置 | TTFF | RSS | 帧 p50 / p99 | frame_interval p99 |
+| --- | --- | --- | --- | --- |
+| a. 默认（全后端 + HighPerformance） | 852 ms | 236 MB | 0.09 / 4.57 ms | 27.7 ms |
+| b. `WGPU_BACKEND=dx12` + `WGPU_POWER_PREF=low` | 824 ms | 223 MB | 0.17 / 4.47 ms | 33.7 ms |
+| c. `WGPU_BACKEND=vulkan` + `WGPU_POWER_PREF=low` | **377 ms** | 246 MB | 0.10 / 5.35 ms | **21.9 ms** |
+| d. `WGPU_BACKEND=gl` + `WGPU_POWER_PREF=low` | 307 ms | **130 MB** | 0.13 / 4.71 ms | **81.7 ms（明显卡顿）** |
+| e. `backend-tiny`（tiny-skia） | 139.5 ms | **60 MB** | 0.08 / 4.35 ms | 73.2 ms（≈24fps） |
+
+注意：环境变量名是 `WGPU_POWER_PREF`（`low|high|none`），不是 `WGPU_POWER_PREFERENCE`；两者都在 `iced_wgpu/src/window/compositor.rs:85,275` 读取。
+
+结论与注入：`vulkan + low` 的 TTFF 是默认配置的 44%，且稳态帧节奏最好，故在 `src/main.rs:112` 的 `tune_graphics()` 中默认注入 `WGPU_POWER_PREF=low` 与 `WGPU_BACKEND=vulkan`（仅当 `%WINDIR%\System32\vulkan-1.dll` 存在时；用户已有的 `WGPU_*` 环境变量优先，`SUDU_GPU=off` 可完全关闭注入）。`gl` 虽然启动更快、内存更低，但 frame_interval p99 达 82 ms，不采用。
+
+### 9.3 逐项改动与实测
+
+| 项 | 改动 | 实测效果 |
+| --- | --- | --- |
+| 打点盲区 | `frames.edit_keystroke / edit_wait / edit_frame`；`present_interval` 更名 `frame_interval`；删除 `window_event_probe` 的 `RedrawRequested` 死分支 | tiny 下完整输出帧间隔：p50 41.6 ms ≈ 24fps |
+| P0-1 图片 | `src/images.rs` 全部重写：文件头测宽高（PNG/GIF/BMP/WEBP/JPEG/SVG，≤64KB 读取，<0.05ms）→ 立即占位；`ImageJob` 后台解码 + 按版心宽降采样 → 有界 LRU（64 张）；`draw` 只查缓存 | 首屏 layout 13.6→6.0 ms；图片解码移出主线程（0.07–4.8 ms/张）；滚动 p99 6.6→5.2 ms |
+| P0-2 搜索 | `SearchIndex`（按块分组的命中 + O(1) 取块命中）；shaping 与搜索彻底解耦；高亮改为绘制阶段 `fill_quad`（`selection_rects` 复用），按块缓存矩形 | 每次按键重排可见块 → **0 次**；`text.shape` 2360→1576 次；Ctrl+F 10.0→0.49 ms |
+| P0-3 表格 | 左对齐且自然宽度不超列的单元格复用首遍 `Paragraph`（跳过第二遍 shaping）；整表缓存（`doc_rev`+宽+字号+主题 为键，上限 24 张） | 单表首次 1.8–2.4→1.25 ms；重入 0 次 shaping（`table.re-render` 19→7 次，且仅因编辑失效） |
+| P0-4 查找 | 零分配大小写不敏感匹配：稀有字母锚点 + `memchr/memchr2/memmem` + ASCII 快路径 | 10.0→0.49 ms（0 命中 0.58 ms / 带命中 0.30–0.63 ms） |
+| P0-5 淘汰 | 维护 `resident: Vec<usize>` 驻留集，`evict_outside` 只遍历活跃块（~40） | 每次鼠标事件的全量 5,285 块扫描消失 |
+| P0-6 内存 | `Doc.source: Arc<str>`；`Block.raw: Option<Range<usize>>` + `raw_text()`（不再为每块存一份原文） | 1 MiB 文档少一份全文副本（≈1 MB）与 5,285 个字符串分配 |
+| P0-7 编译 | 实测 `lto="fat"` 与 `mimalloc`，`Shaping::Basic` | **保留**：`mimalloc`（layout −20%、帧 p99 −26%、编辑 −19%、查找 −26%；RSS +2 MB）；**回退**：`lto="fat"`（交错的 4+4 轮 A/B 无差异，构建时间 45 s → 3 m 44 s）、`Shaping::Basic`（layout 5.46→5.48 ms，无收益且有复杂脚本风险）。A/B 用 `tools/perf-run.ps1` 交错跑 4+4 轮，脚本与口径已入库，可复现 |
+
+### 9.4 未达标项与原因
+
+- **首屏 layout 5.2 ms（目标 <5 ms）**：剩余成本是 19 个中英混排块的首次 shaping（≈0.2 ms/块）+ 首块 GFM 表 1.8–2.0 ms。进一步压需要增量 shaping 或表内懒排版，收益/风险比不如当前。
+- **滚动 p99 5.4 ms（目标 <2 ms）**：p99 尖峰仍来自"块进入视口时的一次性 shaping"（掉出 EVICT 带后重入）。要让 p99 进入 2 ms，需要在滚动时对入视口块做限帧预排版（每帧最多 N 块），这会改变滚动节奏，留给下一阶段。
+- **帧间隔 p99 23 ms**：已从 33 ms 降到 23 ms；距离"零丢帧"（p99 < 16.7 ms）还差约 1 帧的 jitter，主要是 GPU present 与后台解码线程的偶发争用。
+- **编辑单帧 4.6 ms**：`Arc::make_mut` 在 UI 树仍持有 `Arc<Doc>` 时会深拷贝整个文档（5,285 块）。本轮未改结构，属下一阶段（`Doc` 块级 `Arc` 共享或 `Rc<RefCell<Doc>>`）。

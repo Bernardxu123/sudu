@@ -16,8 +16,12 @@ mod theme;
 
 use std::path::{Path, PathBuf};
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> iced::Result {
     prof::init();
+    tune_graphics();
     let setup = prof::span();
     let start = prof::start_instant();
     let mut initial = None;
@@ -108,11 +112,42 @@ fn main() -> iced::Result {
     app.run()
 }
 
+fn tune_graphics() {
+    if std::env::var_os("SUDU_GPU").is_some_and(|value| value == "off") {
+        prof::mark("gpu.tuning", "disabled by SUDU_GPU=off");
+        return;
+    }
+    if std::env::var_os("WGPU_POWER_PREF").is_none() {
+        std::env::set_var("WGPU_POWER_PREF", "low");
+    }
+    if std::env::var_os("WGPU_BACKEND").is_none() && vulkan_loader_present() {
+        std::env::set_var("WGPU_BACKEND", "vulkan");
+    }
+    prof::mark(
+        "gpu.tuning",
+        &format!(
+            "backend={} power={}",
+            std::env::var("WGPU_BACKEND").unwrap_or_else(|_| String::from("auto")),
+            std::env::var("WGPU_POWER_PREF").unwrap_or_else(|_| String::from("auto"))
+        ),
+    );
+}
+
+fn vulkan_loader_present() -> bool {
+    let Some(windir) = std::env::var_os("WINDIR") else {
+        return false;
+    };
+    std::path::Path::new(&windir)
+        .join("System32")
+        .join("vulkan-1.dll")
+        .exists()
+}
+
 fn bench(path: Option<&Path>) {
     let path = path
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("tools/bench_1mb.md"));
-    let runs = 7;
+    let runs = 9;
     let mut load = Vec::with_capacity(runs);
     let mut parsed = None;
     for _ in 0..runs {
@@ -138,20 +173,36 @@ fn bench(path: Option<&Path>) {
     let Some(doc) = parsed else {
         return;
     };
+    let mut floor = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let started = std::time::Instant::now();
+        let mut hits = 0usize;
+        for block in &doc.blocks {
+            hits += memchr::memchr(b'z', block.plain.as_bytes()).is_some() as usize;
+        }
+        floor.push(started.elapsed());
+        std::hint::black_box(hits);
+    }
+    floor.sort_unstable();
+    prof::emit(format_args!(
+        "[prof] bench scan_floor min={:.3}ms p50={:.3}ms",
+        floor[0].as_secs_f64() * 1000.0,
+        floor[floor.len() / 2].as_secs_f64() * 1000.0
+    ));
     for query in ["的", "阅读", "Table", "中英文", "0123"] {
-        let mut spans = Vec::with_capacity(runs);
+        let mut current = Vec::with_capacity(runs);
         let mut found = 0usize;
         for _ in 0..runs {
             let started = std::time::Instant::now();
             found = doc::find_matches(&doc, query).len();
-            spans.push(started.elapsed());
+            current.push(started.elapsed());
         }
-        spans.sort_unstable();
+        current.sort_unstable();
         prof::emit(format_args!(
             "[prof] bench find query={query:?} matches={found} min={:.3}ms p50={:.3}ms max={:.3}ms",
-            spans[0].as_secs_f64() * 1000.0,
-            spans[spans.len() / 2].as_secs_f64() * 1000.0,
-            spans[spans.len() - 1].as_secs_f64() * 1000.0
+            current[0].as_secs_f64() * 1000.0,
+            current[current.len() / 2].as_secs_f64() * 1000.0,
+            current[current.len() - 1].as_secs_f64() * 1000.0
         ));
     }
 }

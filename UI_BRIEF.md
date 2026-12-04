@@ -7,19 +7,19 @@
 
 ```
 src/
-├─ main.rs          163  进程入口：窗口设置、默认字体、iced::application(..).run()
-├─ app.rs          2351  应用状态 App、Message、update、view 及各栏构造函数
-├─ doc_widget.rs   3798  主画布控件 DocWidget：虚拟化、layout/shaping、draw、命中测试
+├─ main.rs          215  进程入口：GPU 默认配置、窗口设置、默认字体、run()
+├─ app.rs          2395  应用状态 App、Message、update、view 及各栏构造函数
+├─ doc_widget.rs   4073  主画布控件 DocWidget：虚拟化、layout/shaping、高亮、draw、命中测试
 ├─ editor.rs       2015  编辑态模型：DocPos、选区、撤销栈、表格操作
-├─ doc.rs          1436  Markdown → Doc/Block/Run/Table，查找、链接与图片路径解析
+├─ doc.rs          1604  Markdown → Doc/Block/Run/Table，零分配查找、链接与图片路径解析
 ├─ table.rs        1713  表格解析（GFM + HTML colspan/rowspan）与序列化
 ├─ table_widget.rs  727  独立表格控件 TableView + 列宽分配 allocate_column_widths
 ├─ theme.rs         196  四套主题与字体选择
-├─ images.rs        192  图片缓存 ImageStore（同步解码）
+├─ images.rs        463  图片：文件头测尺寸 → 占位 → 后台解码 → 有界 LRU
 ├─ smooth.rs        152  滚轮平滑外壳 SmoothScroll
 ├─ offsets.rs        91  offset 采集 Operation（大纲跳转/滚动）
 ├─ session.rs       434  会话：上次文件、窗口位置、滚动比例
-└─ prof.rs          395  性能打点（SUDU_PROFILE，默认关闭）
+└─ prof.rs          425  性能打点（SUDU_PROFILE，默认关闭）
 ```
 
 依赖：iced 0.14（features: image-without-codecs, advanced, lazy, crisp, web-colors, svg, thread-pool；后端 wgpu，可选 tiny-skia）、pulldown-cmark 0.12、rfd 0.18、image 0.25、open 5。
@@ -167,7 +167,8 @@ pub struct DocWidget<'a> {
     pub overlay_open: bool,
     pub caret: DocPos,
     pub anchor: Option<DocPos>,
-    pub search: Option<Arc<SearchView>>,
+    pub search: Option<Arc<SearchIndex>>,   // 按块分组的命中（SearchIndex::block_matches）
+    pub search_current: Option<usize>,
     pub search_rev: u64,
     pub renders: Arc<AtomicU32>,
     pub on_action: Box<dyn Fn(DocAction) -> crate::app::Message + 'a>,
@@ -192,8 +193,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for DocWidget<'_> {
 
 控件与外部唯一交互通道：`on_action: Fn(DocAction) -> Message`（`DocAction` 定义见 src/doc_widget.rs:37-70，含选区、插入、Enter/Tab、删除、移动、格式、表格操作、撤销重做、链接、滚动）。
 
+三条数据通路（改 UI 时不要绕开）：
+
+- **搜索高亮**：`SearchIndex` 按块给命中区间；`DocWidgetState` 在 layout 阶段用 `selection_rects` 算出块内矩形并缓存，`draw` 阶段只 `fill_quad`。文本 shaping 结果与搜索词无关——不要为了高亮再去改 span 颜色。
+- **图片**：`ImageStore::probe` 只读文件头（<0.05ms）拿宽高，立刻画出等尺寸占位；真实解码由 `DocAction::RequestImages` → 后台 `ImageJob` 完成，`draw` 只 `ImageStore::get`。任何路径都不允许在 layout/draw 里同步解码。
+- **表格**：整表在 `DocWidgetState.tables` 里按 `(doc_rev, 宽度, 字号, 主题)` 缓存；左对齐且不折行的单元格复用测宽那遍的 `Paragraph`。
+
 ## 5. 改 UI 时必须知道的三个约束
 
 1. `Palette` 是 `Copy` 值，所有样式闭包按值捕获；新增颜色字段会波及全部四套主题与 `app.rs` 的样式闭包。
 2. 正文不是 iced 的 `text`，而是自绘控件 `DocWidget`：改正文外观要动 `draw_block_chrome` / `draw_shaped_text` / `draw_materialized_table`，改外观不影响布局，改间距/字号则会触发全量 `shaping`。
-3. 顶栏、侧栏、菜单、状态栏都是每秒重建的普通 iced 组件：在这里加动画或用 `lazy` 需自行验证帧耗时（当前 `view + layout + draw` 的中位数为 0.15ms，见 PERF_BASELINE.md）。
+3. 顶栏、侧栏、菜单、状态栏都是每帧重建的普通 iced 组件：在这里加动画或用 `lazy` 需自行验证帧耗时（当前 `view + layout + draw` 中位数 0.07ms、p99 5.4ms，见 PERF_BASELINE.md）。

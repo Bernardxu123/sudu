@@ -1,0 +1,2 @@
+{"tag":"final-wgpu","runs":5,"rss_mb":246.9,"ttff_ms":379.62,"parse_ms":15.21,"layout_ms":5.23,"frame_p50":0.07,"frame_p99":5.39,"frame_max":5.77,"int_p50":16.62,"int_p99":23.21,"edit_ms":4.63,"find_ms":0.49}
+{"tag":"final-tiny","runs":5,"rss_mb":59.9,"ttff_ms":139.5,"parse_ms":14.76,"layout_ms":5.18,"frame_p50":0.08,"frame_p99":4.35,"frame_max":5.28,"int_p50":41.57,"int_p99":73.19,"edit_ms":4.1,"find_ms":0.61}

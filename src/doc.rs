@@ -11,7 +11,7 @@ pub struct Doc {
     pub frontmatter: Option<String>,
     pub path: Option<PathBuf>,
     #[allow(dead_code)]
-    pub source: String,
+    pub source: std::sync::Arc<str>,
     pub words: usize,
     pub lines: usize,
 }
@@ -23,7 +23,21 @@ pub struct Block {
     pub runs: Vec<Run>,
     pub plain: String,
     pub span: Range<usize>,
-    pub raw: Option<String>,
+    pub raw: Option<Range<usize>>,
+}
+
+impl Block {
+    pub fn raw_text<'a>(&self, source: &'a str) -> Option<&'a str> {
+        let range = self.raw.as_ref()?;
+        let end = range.end.min(source.len());
+        if range.start > end
+            || !source.is_char_boundary(range.start)
+            || !source.is_char_boundary(end)
+        {
+            return None;
+        }
+        Some(&source[range.start..end])
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,7 +211,7 @@ pub fn serialize(doc: &Doc) -> String {
                 out.push_str("\n\n");
             }
         }
-        if let Some(raw) = &block.raw {
+        if let Some(raw) = block.raw_text(&doc.source) {
             out.push_str(raw.trim_end_matches(['\r', '\n']));
         } else {
             out.push_str(&serialize_block(block));
@@ -501,7 +515,7 @@ impl<'a> Builder<'a> {
                     table::parse_gfm_table(&self.source[start..end], self.quote, self.path)
                 {
                     let plain = tbl.plain.clone();
-                    let raw = Some(self.source[start..end].trim_end_matches(['\r', '\n']).to_string());
+                    let raw = Some(start..end);
                     self.push_block_with_plain(
                         BlockKind::Table(Box::new(tbl)),
                         Vec::new(),
@@ -518,11 +532,7 @@ impl<'a> Builder<'a> {
                     table::try_extract_html_table(self.source, range.start, range.end, self.path)
                 {
                     let plain = tbl.plain.clone();
-                    let raw = Some(
-                        self.source[abs_start..abs_end]
-                            .trim_end_matches(['\r', '\n'])
-                            .to_string(),
-                    );
+                    let raw = Some(abs_start..abs_end);
                     self.push_block_with_plain(
                         BlockKind::Table(Box::new(tbl)),
                         Vec::new(),
@@ -534,11 +544,7 @@ impl<'a> Builder<'a> {
                 } else if let Some((alt, src)) =
                     try_extract_standalone_html_img(&self.source[range.start..range.end.min(self.source.len())])
                 {
-                    let raw = Some(
-                        self.source[range.start..range.end.min(self.source.len())]
-                            .trim_end_matches(['\r', '\n'])
-                            .to_string(),
-                    );
+                    let raw = Some(range.start..range.end.min(self.source.len()));
                     let plain = format_image_placeholder(&alt);
                     self.push_block_with_plain(
                         BlockKind::Image { alt, src },
@@ -932,7 +938,7 @@ impl<'a> Builder<'a> {
         kind: BlockKind,
         runs: Vec<Run>,
         span: Range<usize>,
-        raw: Option<String>,
+        raw: Option<Range<usize>>,
     ) {
         let plain = runs.iter().map(|run| run.text.as_str()).collect::<String>();
         self.push_block_with_plain(kind, runs, span, plain, raw);
@@ -944,7 +950,7 @@ impl<'a> Builder<'a> {
         runs: Vec<Run>,
         span: Range<usize>,
         plain: String,
-        raw: Option<String>,
+        raw: Option<Range<usize>>,
     ) {
         let index = self.blocks.len();
         self.blocks.push(Block {
@@ -965,24 +971,20 @@ impl<'a> Builder<'a> {
             headings: self.headings,
             frontmatter: self.frontmatter,
             path: self.path.map(Path::to_path_buf),
-            source: source.to_string(),
+            source: std::sync::Arc::from(source),
             words,
             lines: source.lines().count(),
         }
     }
 }
 
-fn raw_slice(source: &str, range: &Range<usize>) -> Option<String> {
+fn raw_slice(source: &str, range: &Range<usize>) -> Option<Range<usize>> {
     let start = range.start.min(source.len());
     let end = range.end.max(start).min(source.len());
     if !source.is_char_boundary(start) || !source.is_char_boundary(end) {
         return None;
     }
-    Some(
-        source[start..end]
-            .trim_end_matches(['\r', '\n'])
-            .to_string(),
-    )
+    Some(start..end)
 }
 
 fn format_image_placeholder(alt: &str) -> String {
@@ -1073,78 +1075,227 @@ fn heading_level(level: HeadingLevel) -> u8 {
 }
 
 pub fn find_matches(doc: &Doc, query: &str) -> Vec<TextMatch> {
-    let needle = query.to_lowercase();
-    if needle.is_empty() {
+    let Some(matcher) = Matcher::new(query) else {
         return Vec::new();
-    }
+    };
     let mut out = Vec::new();
     for (block, item) in doc.blocks.iter().enumerate() {
         if let BlockKind::Table(table) = &item.kind {
             for cell in &table.cells {
-                find_matches_in_str(&cell.plain, &needle, block, cell.plain_range.start, &mut out);
-                if out.len() >= 5000 {
+                find_matches_in_str(
+                    &cell.plain,
+                    &matcher,
+                    block,
+                    cell.plain_range.start,
+                    &mut out,
+                );
+                if out.len() >= MAX_MATCHES {
                     return out;
                 }
             }
             continue;
         }
-        find_matches_in_str(&item.plain, &needle, block, 0, &mut out);
-        if out.len() >= 5000 {
+        find_matches_in_str(&item.plain, &matcher, block, 0, &mut out);
+        if out.len() >= MAX_MATCHES {
             return out;
         }
     }
     out
 }
 
+const MAX_MATCHES: usize = 5000;
+
+
+struct Matcher {
+    needle: Vec<char>,
+    ascii: Option<Vec<u8>>,
+    anchor: usize,
+    lower: [u8; 4],
+    lower_len: usize,
+    upper: [u8; 4],
+    upper_len: usize,
+}
+
+impl Matcher {
+    fn new(query: &str) -> Option<Self> {
+        let needle: Vec<char> = query.chars().collect();
+        needle.first()?;
+        let ascii = needle
+            .iter()
+            .all(char::is_ascii)
+            .then(|| needle.iter().map(|c| c.to_ascii_lowercase() as u8).collect::<Vec<u8>>());
+        let anchor = match &ascii {
+            Some(bytes) => bytes
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, byte)| letter_frequency(byte))
+                .map(|(index, _)| index)
+                .unwrap_or(0),
+            None => 0,
+        };
+        let source = needle[anchor];
+        let lowered = source.to_lowercase().next().unwrap_or(source);
+        let mut lower = [0u8; 4];
+        let lower_len = lowered.encode_utf8(&mut lower).len();
+        let raised = source
+            .to_uppercase()
+            .next()
+            .filter(|candidate| *candidate != lowered);
+        let mut upper = [0u8; 4];
+        let upper_len = match raised {
+            Some(candidate) => candidate.encode_utf8(&mut upper).len(),
+            None => 0,
+        };
+        Some(Self {
+            needle,
+            ascii,
+            anchor,
+            lower,
+            lower_len,
+            upper,
+            upper_len,
+        })
+    }
+
+    fn lower(&self) -> &[u8] {
+        &self.lower[..self.lower_len]
+    }
+
+    fn upper(&self) -> &[u8] {
+        &self.upper[..self.upper_len]
+    }
+
+    fn next_candidate(&self, haystack: &[u8]) -> Option<usize> {
+        let lower = self.lower();
+        let upper = self.upper();
+        if lower.len() == 1 && upper.len() <= 1 {
+            let low = lower[0];
+            return match upper.first().copied() {
+                Some(high) if high != low => memchr::memchr2(low, high, haystack),
+                _ => memchr::memchr(low, haystack),
+            };
+        }
+        let mut searched = 0usize;
+        loop {
+            let rest = &haystack[searched..];
+            let low = memchr::memchr(lower[0], rest);
+            let high = match upper.first().copied() {
+                Some(byte) if byte != lower[0] => memchr::memchr(byte, rest),
+                _ => None,
+            };
+            let relative = match (low, high) {
+                (Some(low), Some(high)) => low.min(high),
+                (Some(low), None) => low,
+                (None, Some(high)) => high,
+                (None, None) => return None,
+            };
+            let position = searched + relative;
+            let candidate = &haystack[position..];
+            if candidate.starts_with(lower) || (!upper.is_empty() && candidate.starts_with(upper)) {
+                return Some(position);
+            }
+            searched = position + 1;
+        }
+    }
+
+    fn match_at(&self, text: &str, anchor_position: usize) -> Option<(usize, usize)> {
+        if let Some(ascii) = &self.ascii {
+            let bytes = text.as_bytes();
+            let start = anchor_position.checked_sub(self.anchor)?;
+            let end = start + ascii.len();
+            if end > bytes.len() {
+                return None;
+            }
+            return bytes[start..end]
+                .eq_ignore_ascii_case(ascii)
+                .then_some((start, end));
+        }
+        let start = anchor_position;
+        let mut chars = text[start..].char_indices();
+        for &want in &self.needle {
+            let (_, got) = chars.next()?;
+            if !char_eq_ci(got, want) {
+                return None;
+            }
+        }
+        let end = match chars.next() {
+            Some((offset, _)) => start + offset,
+            None => text.len(),
+        };
+        Some((start, end))
+    }
+}
+
+#[inline]
+fn char_eq_ci(left: char, right: char) -> bool {
+    left == right || left.eq_ignore_ascii_case(&right) || left.to_lowercase().eq(right.to_lowercase())
+}
+
+#[inline]
+fn letter_frequency(byte: &u8) -> u32 {
+    match byte.to_ascii_lowercase() {
+        b'e' => 127,
+        b't' => 91,
+        b'a' => 82,
+        b'o' => 75,
+        b'i' => 70,
+        b'n' => 67,
+        b's' => 63,
+        b'h' => 61,
+        b'r' => 60,
+        b'd' => 43,
+        b'l' => 40,
+        b'c' | b'u' => 28,
+        b'm' | b'w' => 24,
+        b'f' => 22,
+        b'g' | b'y' => 20,
+        b'p' => 19,
+        b'b' => 15,
+        b'v' => 10,
+        b'k' => 8,
+        b'j' | b'x' => 2,
+        b'q' => 1,
+        b'z' => 1,
+        b' ' => 180,
+        _ => 40,
+    }
+}
+
 fn find_matches_in_str(
     text: &str,
-    needle_lower: &str,
+    matcher: &Matcher,
     block: usize,
     base_offset: usize,
     out: &mut Vec<TextMatch>,
 ) {
-    if text.is_empty() || needle_lower.is_empty() {
+    if text.is_empty() || matcher.needle.len() > text.len() {
         return;
     }
-    let mut lower = String::with_capacity(text.len());
-    let mut char_starts = Vec::with_capacity(text.len() + 1);
-    let mut char_ends = Vec::with_capacity(text.len() + 1);
-    for (orig_start, ch) in text.char_indices() {
-        let orig_end = orig_start + ch.len_utf8();
-        for (idx, lc) in ch.to_lowercase().enumerate() {
-            let l_len = lc.len_utf8();
-            for byte_i in 0..l_len {
-                char_starts.push(if idx == 0 && byte_i == 0 {
-                    Some(orig_start)
-                } else {
-                    None
+    let bytes = text.as_bytes();
+    let mut from = 0usize;
+    while from < bytes.len() {
+        let Some(relative) = matcher.next_candidate(&bytes[from..]) else {
+            return;
+        };
+        let anchor_position = from + relative;
+        match matcher.match_at(text, anchor_position) {
+            Some((start, end)) if start >= from => {
+                out.push(TextMatch {
+                    block,
+                    start: base_offset + start,
+                    end: base_offset + end,
                 });
-                char_ends.push(orig_end);
+                if out.len() >= MAX_MATCHES {
+                    return;
+                }
+                from = end;
             }
-            lower.push(lc);
-        }
-    }
-    for (l_start, found) in lower.match_indices(needle_lower) {
-        let l_end = l_start + found.len();
-        if l_end == 0 || l_end > char_ends.len() {
-            continue;
-        }
-        let orig_start = char_starts[l_start].unwrap_or_else(|| {
-            char_starts[..l_start]
-                .iter()
-                .rev()
-                .find_map(|s| *s)
-                .unwrap_or(0)
-        });
-        let orig_end = char_ends[l_end - 1];
-        if orig_start < orig_end && orig_end <= text.len() {
-            out.push(TextMatch {
-                block,
-                start: base_offset + orig_start,
-                end: base_offset + orig_end,
-            });
-            if out.len() >= 5000 {
-                return;
+            _ => {
+                from = anchor_position
+                    + text[anchor_position..]
+                        .chars()
+                        .next()
+                        .map_or(1, char::len_utf8);
             }
         }
     }
@@ -1328,6 +1479,23 @@ mod tests {
         assert_eq!(&doc.blocks[m2.block].plain[m2.start..m2.end], "hello");
         let img_path = resolve_image_path("assets/%E6%9E%B6%E6%9E%84%20%E5%9B%BE.png", Some(Path::new("D:/docs/a.md")));
         assert_eq!(img_path.unwrap(), PathBuf::from("D:/docs").join("assets/架构 图.png"));
+    }
+
+    #[test]
+    fn search_covers_cjk_ascii_and_table_cells() {
+        let doc = parse(
+            "aaaa Hello 中文测试 中文\n\nHELLO hello\n\n| 列一 | 列二 |\n| --- | --- |\n| 中文 | 值 |\n",
+            None,
+        );
+        assert_eq!(find_matches(&doc, "aa").len(), 2);
+        assert_eq!(find_matches(&doc, "hello").len(), 3);
+        assert_eq!(find_matches(&doc, "中文").len(), 3);
+        assert_eq!(find_matches(&doc, "zzz").len(), 0);
+        let found = find_matches(&doc, "中文");
+        for item in &found {
+            assert_eq!(&doc.blocks[item.block].plain[item.start..item.end], "中文");
+        }
+        assert!(found.iter().any(|item| item.block != found[0].block));
     }
 
     #[test]

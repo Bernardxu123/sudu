@@ -1,5 +1,5 @@
 use crate::doc::{self, BlockKind, Doc, Link, TextMatch};
-use crate::doc_widget::{DocAction, DocWidget, SearchView};
+use crate::doc_widget::{DocAction, DocWidget, SearchIndex};
 use crate::editor::{clamp_pos, DocPos, EditorState, FormatKind, TableOp};
 use crate::images::ImageStore;
 use crate::offsets;
@@ -81,6 +81,7 @@ pub enum Message {
     LineDown,
     ProbeFrame,
     ProfileFrame(iced::time::Instant),
+    ImageDecoded,
     QuickInput(String),
     QuickOpen(PathBuf),
     QuickOpenFirst,
@@ -115,6 +116,7 @@ pub struct App {
     find_open: bool,
     find_input: String,
     matches: Arc<Vec<TextMatch>>,
+    search: Option<Arc<SearchIndex>>,
     current_match: Option<usize>,
     search_rev: u64,
     current_heading: Option<usize>,
@@ -222,6 +224,7 @@ impl App {
             find_open: false,
             find_input: String::new(),
             matches: Arc::new(Vec::new()),
+            search: None,
             current_match: None,
             search_rev: 0,
             current_heading: None,
@@ -371,6 +374,7 @@ impl App {
             Message::CloseFind => {
                 self.find_open = false;
                 self.matches = Arc::new(Vec::new());
+                self.search = None;
                 self.current_match = None;
                 self.search_rev += 1;
                 Task::none()
@@ -389,7 +393,6 @@ impl App {
                     Some(index) => (index + 1) % len,
                     None => 0,
                 });
-                self.search_rev += 1;
                 self.jump_current_match()
             }
             Message::FindPrev => {
@@ -401,7 +404,6 @@ impl App {
                     Some(0) | None => len - 1,
                     Some(index) => index - 1,
                 });
-                self.search_rev += 1;
                 self.jump_current_match()
             }
             Message::OpenFile => {
@@ -654,6 +656,7 @@ impl App {
                 } else if self.find_open {
                     self.find_open = false;
                     self.matches = Arc::new(Vec::new());
+                    self.search = None;
                     self.current_match = None;
                     self.search_rev += 1;
                 } else if self.editing {
@@ -698,11 +701,15 @@ impl App {
                 Task::none()
             }
             Message::Doc(action) => self.handle_doc_action(action),
+            Message::ImageDecoded => Task::none(),
             Message::Noop => Task::none(),
         }
     }
 
     fn handle_doc_action(&mut self, action: DocAction) -> Task<Message> {
+        if matches!(&action, DocAction::InsertText(_)) {
+            crate::prof::edit_input();
+        }
         match action {
             DocAction::SetSelection { caret, anchor } => {
                 self.editor.caret = clamp_pos(&self.doc, caret);
@@ -731,6 +738,15 @@ impl App {
             }
             DocAction::FollowLink(link) => self.follow_link(link),
             DocAction::ScrollToY(y) => offsets::scroll_to_y(y),
+            DocAction::RequestImages(requests) => {
+                let jobs: Vec<crate::images::ImageJob> = requests
+                    .iter()
+                    .filter_map(|(key, width)| self.images.request(key, *width))
+                    .collect();
+                Task::batch(jobs.into_iter().map(|job| {
+                    Task::perform(async move { job.run() }, |_| Message::ImageDecoded)
+                }))
+            }
             DocAction::AdjustScrollY(dy) => {
                 let current = self
                     .viewport
@@ -831,6 +847,29 @@ impl App {
                 crate::prof::mark(
                     "auto.search",
                     &format!("query={:?} matches={}", self.find_input, self.matches.len()),
+                );
+                self.update(Message::CloseFind)
+            }
+            187 => {
+                crate::prof::mark("auto.edit", "insert 40 chars in a mid-document block");
+                let middle = self.doc.blocks.len() / 2;
+                self.editor.caret = clamp_pos(&self.doc, DocPos::new(middle, 0, 4));
+                self.update(Message::ToggleEdit)
+            }
+            188 => {
+                let middle = self.doc.blocks.len() / 2;
+                self.editor.caret = clamp_pos(&self.doc, DocPos::new(middle, 0, 4));
+                self.materialize_hint = Some(middle);
+                self.measure_target(Some(middle))
+            }
+            189..=228 => self.update(Message::Doc(DocAction::InsertText(String::from("测")))),
+            229 => {
+                crate::prof::mark(
+                    "auto.edit.done",
+                    &format!(
+                        "block={} dirty={}",
+                        self.editor.caret.block, self.editor.dirty
+                    ),
                 );
                 crate::prof::report_frames();
                 match self.window_id {
@@ -981,6 +1020,14 @@ impl App {
     fn recompute_matches(&mut self) {
         let span = crate::prof::span();
         self.matches = Arc::new(doc::find_matches(&self.doc, &self.find_input));
+        self.search = if self.matches.is_empty() {
+            None
+        } else {
+            Some(Arc::new(SearchIndex::new(
+                self.matches.clone(),
+                self.doc.blocks.len(),
+            )))
+        };
         if let Some(elapsed) = span.elapsed() {
             crate::prof::add(crate::prof::Bucket::Find, elapsed, 1);
             crate::prof::report(
@@ -1074,6 +1121,7 @@ impl App {
                 self.find_open = false;
                 self.find_input.clear();
                 self.matches = Arc::new(Vec::new());
+                self.search = None;
                 self.current_match = None;
                 self.search_rev += 1;
                 self.quick = None;
@@ -1414,11 +1462,8 @@ impl App {
 
     fn content(&self, t: &Theme, pal: Palette) -> Element<'_, Message> {
         let width = self.content_width(t.width);
-        let search = if self.find_open && !self.matches.is_empty() {
-            Some(Arc::new(SearchView {
-                matches: self.matches.clone(),
-                current: self.current_match,
-            }))
+        let search = if self.find_open {
+            self.search.clone()
         } else {
             None
         };
@@ -1441,6 +1486,7 @@ impl App {
             caret: self.editor.caret,
             anchor: self.editor.anchor,
             search,
+            search_current: self.current_match,
             search_rev: self.search_rev,
             renders: self.renders.clone(),
             on_action: Box::new(Message::Doc),
@@ -1889,9 +1935,7 @@ fn window_event((id, event): (iced::window::Id, iced::window::Event)) -> Option<
 
 fn window_event_probe((id, event): (iced::window::Id, iced::window::Event)) -> Option<Message> {
     match event {
-        iced::window::Event::RedrawRequested(_) | iced::window::Event::Focused => {
-            Some(Message::ProbeFrame)
-        }
+        iced::window::Event::Focused => Some(Message::ProbeFrame),
         other => window_event((id, other)),
     }
 }
