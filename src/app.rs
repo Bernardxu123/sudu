@@ -862,10 +862,8 @@ impl App {
                 }))
             }
             DocAction::AdjustScrollY(dy) => {
-                let current = self
-                    .viewport
-                    .map(|v| v.absolute_offset().y)
-                    .unwrap_or(self.anim_current);
+                let seen = self.viewport.map(|v| v.absolute_offset().y).unwrap_or(0.0);
+                let current = scroll_adjust_base(seen, self.anim_current);
                 let target = (current + dy).max(0.0);
                 self.anim_current = target;
                 offsets::scroll_to_y(target)
@@ -2416,6 +2414,14 @@ fn effective_max_width(width_mode: usize, theme_width: f32) -> f32 {
     }
 }
 
+fn scroll_adjust_base(seen: f32, intended: f32) -> f32 {
+    if (seen - intended).abs() > 0.5 {
+        intended
+    } else {
+        seen
+    }
+}
+
 fn truncate_single_line(input: &str, max_px: f32, font_size: f32) -> String {
     let mut used = 0.0f32;
     let limit = (max_px - font_size * 0.9).max(font_size);
@@ -2799,6 +2805,13 @@ mod tests {
         app.window_size = Size::new(720.0, 800.0);
         app.sidebar_open = true;
         assert!(app.content_width(760.0) >= MIN_CONTENT);
+    }
+
+    #[test]
+    fn scroll_adjust_ignores_stale_viewport_while_jump_is_in_flight() {
+        assert_eq!(scroll_adjust_base(0.0, 26_961.0), 26_961.0);
+        assert_eq!(scroll_adjust_base(26_961.0, 26_961.0), 26_961.0);
+        assert_eq!(scroll_adjust_base(1_240.0, 1_240.4), 1_240.0);
     }
 
     #[test]

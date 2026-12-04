@@ -88,4 +88,3 @@ pub fn snap_to_ratio(y: f32) -> Task<Message> {
         },
     )
 }
-
