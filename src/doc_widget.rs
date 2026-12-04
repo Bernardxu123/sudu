@@ -20,7 +20,7 @@ use iced::{
     border, window, Border, Color, Element, Event, Font, Length, Point, Rectangle, Size, Vector,
 };
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -582,12 +582,15 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         _renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let total = crate::prof::span();
+        let shape = crate::prof::span();
         let state = tree.state.downcast_mut::<DocWidgetState>();
         state.sync(self);
 
         let top = (state.last_local_top - PRELOAD_PX).max(0.0);
         let bottom = (state.last_local_bottom + PRELOAD_PX).max(top + 1200.0);
         let range = state.block_range_for_y(top, bottom);
+        let (range_start, range_end) = (range.start, range.end);
         state.materialize_range(self, range, state.last_local_top, false);
         if self.editing && self.caret.block < state.blocks.len() {
             state.materialize_range(
@@ -608,6 +611,24 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                 let lo = hint.saturating_sub(2);
                 let hi = (hint + 14).min(state.blocks.len());
                 state.materialize_range(self, lo..hi, state.last_local_top, false);
+            }
+        }
+        if total.active() {
+            static FIRST_LAYOUT: AtomicBool = AtomicBool::new(true);
+            if FIRST_LAYOUT.swap(false, Ordering::Relaxed) {
+                crate::prof::report(
+                    "doc.layout#1.shape",
+                    &shape,
+                    &format!(
+                        "range={}..{} blocks={} width={:.1}",
+                        range_start, range_end, state.blocks.len(), self.content_width
+                    ),
+                );
+                crate::prof::report(
+                    "doc.layout#1",
+                    &total,
+                    &format!("height={:.1}", state.total_height),
+                );
             }
         }
         layout::Node::new(resolved)
@@ -833,6 +854,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         let state = tree.state.downcast_ref::<DocWidgetState>();
         let bounds = layout.bounds();
         if !bounds.intersects(viewport) || state.blocks.is_empty() {
+            crate::prof::frame_end();
             return;
         }
 
@@ -1053,6 +1075,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                 }
             }
         }
+        crate::prof::frame_end();
     }
 }
 
@@ -1791,6 +1814,7 @@ fn shape_runs(
     max_width: f32,
     preedit: Option<(usize, &str)>,
 ) -> ShapedText {
+    let span = crate::prof::span();
     let mut combined_plain = String::new();
     let tagged_runs: Vec<(Run, bool)> = if let Some((ins_off, pre_txt)) = preedit {
         build_preedit_runs(runs, ins_off, pre_txt)
@@ -1944,13 +1968,17 @@ fn shape_runs(
 
     let line_starts = compute_line_starts(&combined_plain);
     let plain_len = combined_plain.len();
-    ShapedText {
+    let shaped = ShapedText {
         paragraph,
         meta,
         line_starts,
         plain_len,
         align_x,
+    };
+    if let Some(elapsed) = span.elapsed() {
+        crate::prof::add(crate::prof::Bucket::TextShape, elapsed, 1);
     }
+    shaped
 }
 
 fn materialize_block(
@@ -2116,6 +2144,7 @@ fn materialize_table(
     max_width: f32,
     preedit: Option<(usize, usize, &str)>,
 ) -> MaterializedTable {
+    let span = crate::prof::span();
     let rows = table.rows.max(1);
     let cols = table.cols.max(1);
     let size = widget.size;
@@ -2305,7 +2334,7 @@ fn materialize_table(
         });
     }
 
-    MaterializedTable {
+    let materialized = MaterializedTable {
         rows,
         cols,
         total_w,
@@ -2317,7 +2346,31 @@ fn materialize_table(
         row_is_header,
         has_rowspan: table.has_rowspan,
         cells,
+    };
+    if let Some(elapsed) = span.elapsed() {
+        crate::prof::count_block_render(block_idx);
+        crate::prof::add(
+            crate::prof::Bucket::TableRender,
+            elapsed,
+            1,
+        );
+        if elapsed.as_millis() >= 1 {
+            crate::prof::report(
+                "table.render",
+                &span,
+                &format!(
+                    "block={} rows={} cols={} cells={} width={:.1} total_w={:.1}",
+                    block_idx,
+                    materialized.rows,
+                    materialized.cols,
+                    materialized.cells.len(),
+                    max_width,
+                    materialized.total_w
+                ),
+            );
+        }
     }
+    materialized
 }
 
 fn draw_active_block_cue(

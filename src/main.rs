@@ -7,17 +7,19 @@ mod doc_widget;
 mod editor;
 mod images;
 mod offsets;
+mod prof;
 mod session;
 mod smooth;
 mod table;
 mod table_widget;
 mod theme;
 
-use std::path::PathBuf;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
 
 fn main() -> iced::Result {
-    let start = Instant::now();
+    prof::init();
+    let setup = prof::span();
+    let start = prof::start_instant();
     let mut initial = None;
     let mut start_edit = false;
     for arg in std::env::args_os().skip(1) {
@@ -27,17 +29,39 @@ fn main() -> iced::Result {
             initial = Some(PathBuf::from(arg));
         }
     }
+    if std::env::var_os("SUDU_PROFILE_BENCH").is_some() {
+        bench(initial.as_deref());
+        return Ok(());
+    }
     let probe = std::env::var_os("SUDU_PROBE").map(PathBuf::from);
+    let session_span = prof::span();
     let restored = if std::env::var_os("SUDU_NO_SESSION").is_none() {
         session::load()
     } else {
         session::Session::default()
     };
+    prof::report(
+        "main.session",
+        &session_span,
+        &format!(
+            "theme={} size={:?} last_path={}",
+            restored.theme_idx,
+            restored.window_size,
+            restored.last_path.as_deref().unwrap_or("-")
+        ),
+    );
     let position = restored
         .window_pos
         .filter(|[x, y]| x.is_finite() && y.is_finite() && *x > -4000.0 && *y > -4000.0)
         .map(|[x, y]| iced::window::Position::Specific(iced::Point::new(x, y)))
         .unwrap_or(iced::window::Position::Centered);
+    let icon_span = prof::span();
+    let icon = window_icon();
+    prof::report(
+        "main.window_icon",
+        &icon_span,
+        &format!("decoded={}", icon.is_some()),
+    );
     let window = iced::window::Settings {
         size: iced::Size::new(
             restored.window_size[0].clamp(720.0, 3840.0),
@@ -49,10 +73,10 @@ fn main() -> iced::Result {
         decorations: false,
         exit_on_close_request: false,
         resizable: true,
-        icon: window_icon(),
+        icon,
         ..Default::default()
     };
-    iced::application(
+    let app = iced::application(
         move || {
             let (mut app_state, startup_task) =
                 app::App::new(initial.clone(), restored.clone(), start, probe.clone());
@@ -74,8 +98,62 @@ fn main() -> iced::Result {
     .theme(app::App::theme)
     .subscription(app::App::subscription)
     .window(window)
-    .default_font(theme::ui_font())
-    .run()
+    .default_font(theme::ui_font());
+    prof::report(
+        "main.setup",
+        &setup,
+        "main() entry -> iced::application(..).run()",
+    );
+    prof::mark("run.enter", "handing control to iced");
+    app.run()
+}
+
+fn bench(path: Option<&Path>) {
+    let path = path
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("tools/bench_1mb.md"));
+    let runs = 7;
+    let mut load = Vec::with_capacity(runs);
+    let mut parsed = None;
+    for _ in 0..runs {
+        let started = std::time::Instant::now();
+        match doc::load(&path) {
+            Ok(doc) => {
+                load.push(started.elapsed());
+                parsed = Some(doc);
+            }
+            Err(error) => {
+                prof::emit(format_args!("[prof] bench load failed: {error}"));
+                return;
+            }
+        }
+    }
+    load.sort_unstable();
+    prof::emit(format_args!(
+        "[prof] bench doc.load n={runs} min={:.3}ms p50={:.3}ms max={:.3}ms",
+        load[0].as_secs_f64() * 1000.0,
+        load[load.len() / 2].as_secs_f64() * 1000.0,
+        load[load.len() - 1].as_secs_f64() * 1000.0
+    ));
+    let Some(doc) = parsed else {
+        return;
+    };
+    for query in ["的", "阅读", "Table", "中英文", "0123"] {
+        let mut spans = Vec::with_capacity(runs);
+        let mut found = 0usize;
+        for _ in 0..runs {
+            let started = std::time::Instant::now();
+            found = doc::find_matches(&doc, query).len();
+            spans.push(started.elapsed());
+        }
+        spans.sort_unstable();
+        prof::emit(format_args!(
+            "[prof] bench find query={query:?} matches={found} min={:.3}ms p50={:.3}ms max={:.3}ms",
+            spans[0].as_secs_f64() * 1000.0,
+            spans[spans.len() / 2].as_secs_f64() * 1000.0,
+            spans[spans.len() - 1].as_secs_f64() * 1000.0
+        ));
+    }
 }
 
 fn window_icon() -> Option<iced::window::Icon> {

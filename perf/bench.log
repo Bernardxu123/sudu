@@ -1,0 +1,161 @@
+[prof] start pid=25012 auto=false
+[prof] t=    0.796ms  doc.io.read                  0.539ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=    4.255ms  table.parse                  0.189ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=    4.601ms  table.parse                  0.069ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=    4.975ms  table.parse                  0.150ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=    5.236ms  table.parse                  0.040ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=    5.593ms  table.parse                  0.138ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=    5.915ms  table.parse                  0.043ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=    9.173ms  table.parse                  0.165ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=    9.317ms  table.parse                  0.045ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=    9.533ms  table.parse                  0.129ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=    9.654ms  table.parse                  0.043ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=    9.892ms  table.parse                  0.164ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   10.009ms  table.parse                  0.029ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   10.218ms  table.parse                  0.138ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   10.333ms  table.parse                  0.040ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   10.714ms  table.parse                  0.279ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   10.859ms  table.parse                  0.034ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   11.051ms  table.parse                  0.116ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   11.198ms  table.parse                  0.028ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   11.406ms  table.parse                  0.137ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   11.535ms  table.parse                  0.043ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   23.386ms  doc.parse                   21.798ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=   24.039ms  doc.io.read                  0.525ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=   29.435ms  table.parse                  0.162ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   29.612ms  table.parse                  0.064ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   29.881ms  table.parse                  0.178ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   30.023ms  table.parse                  0.047ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=   30.279ms  table.parse                  0.166ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   30.444ms  table.parse                  0.040ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=   30.717ms  table.parse                  0.187ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   30.927ms  table.parse                  0.054ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   31.158ms  table.parse                  0.143ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   31.293ms  table.parse                  0.043ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   31.576ms  table.parse                  0.198ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   31.726ms  table.parse                  0.038ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   31.902ms  table.parse                  0.092ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   32.008ms  table.parse                  0.035ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   32.190ms  table.parse                  0.111ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   32.359ms  table.parse                  0.084ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   32.545ms  table.parse                  0.091ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   32.641ms  table.parse                  0.027ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   32.827ms  table.parse                  0.111ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   32.931ms  table.parse                  0.035ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   46.671ms  doc.parse                   22.043ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=   51.110ms  doc.io.read                  0.687ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=   54.176ms  table.parse                  0.106ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   54.320ms  table.parse                  0.050ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   54.498ms  table.parse                  0.109ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   54.617ms  table.parse                  0.048ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=   54.777ms  table.parse                  0.084ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   54.874ms  table.parse                  0.027ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=   55.075ms  table.parse                  0.109ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   55.191ms  table.parse                  0.034ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   55.337ms  table.parse                  0.082ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   55.437ms  table.parse                  0.030ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   55.599ms  table.parse                  0.097ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   55.693ms  table.parse                  0.024ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   55.841ms  table.parse                  0.086ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   55.948ms  table.parse                  0.037ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   56.105ms  table.parse                  0.093ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   56.282ms  table.parse                  0.084ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   56.430ms  table.parse                  0.084ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   56.547ms  table.parse                  0.029ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   56.702ms  table.parse                  0.092ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   56.805ms  table.parse                  0.034ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   68.672ms  doc.parse                   16.943ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=   73.414ms  doc.io.read                  0.632ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=   77.458ms  table.parse                  0.112ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   77.652ms  table.parse                  0.072ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   77.838ms  table.parse                  0.115ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   77.949ms  table.parse                  0.035ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=   78.105ms  table.parse                  0.086ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   78.200ms  table.parse                  0.025ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=   78.373ms  table.parse                  0.100ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   78.492ms  table.parse                  0.034ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   78.637ms  table.parse                  0.082ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   78.737ms  table.parse                  0.030ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   78.942ms  table.parse                  0.141ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   79.078ms  table.parse                  0.026ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   79.229ms  table.parse                  0.089ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   79.333ms  table.parse                  0.033ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   79.492ms  table.parse                  0.094ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   79.617ms  table.parse                  0.029ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   79.796ms  table.parse                  0.115ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   79.888ms  table.parse                  0.025ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   80.050ms  table.parse                  0.096ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   80.204ms  table.parse                  0.083ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   94.152ms  doc.parse                   19.862ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=   97.246ms  doc.io.read                  0.307ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=  100.123ms  table.parse                  0.201ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  100.243ms  table.parse                  0.043ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=  100.410ms  table.parse                  0.102ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  100.512ms  table.parse                  0.033ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=  100.671ms  table.parse                  0.090ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  100.767ms  table.parse                  0.027ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=  100.935ms  table.parse                  0.102ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  101.048ms  table.parse                  0.034ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=  101.196ms  table.parse                  0.084ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  101.297ms  table.parse                  0.031ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=  101.479ms  table.parse                  0.120ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  101.581ms  table.parse                  0.027ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=  101.734ms  table.parse                  0.091ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  101.839ms  table.parse                  0.036ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=  102.007ms  table.parse                  0.103ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  102.126ms  table.parse                  0.029ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=  102.269ms  table.parse                  0.082ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  102.362ms  table.parse                  0.024ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=  102.523ms  table.parse                  0.098ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  102.695ms  table.parse                  0.102ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=  114.621ms  doc.parse                   16.812ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=  117.898ms  doc.io.read                  0.472ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=  121.089ms  table.parse                  0.249ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  121.243ms  table.parse                  0.046ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=  121.419ms  table.parse                  0.107ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  121.526ms  table.parse                  0.037ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=  121.678ms  table.parse                  0.084ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  121.774ms  table.parse                  0.027ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=  121.955ms  table.parse                  0.104ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  122.079ms  table.parse                  0.036ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=  122.230ms  table.parse                  0.087ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  122.331ms  table.parse                  0.031ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=  122.497ms  table.parse                  0.102ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  122.589ms  table.parse                  0.025ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=  122.738ms  table.parse                  0.088ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  122.845ms  table.parse                  0.036ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=  123.009ms  table.parse                  0.100ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  123.127ms  table.parse                  0.030ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=  123.276ms  table.parse                  0.084ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  123.370ms  table.parse                  0.026ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=  123.534ms  table.parse                  0.101ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  123.647ms  table.parse                  0.044ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=  134.645ms  doc.parse                   16.091ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=  138.679ms  doc.io.read                  0.591ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=  141.559ms  table.parse                  0.101ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  141.717ms  table.parse                  0.059ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=  141.913ms  table.parse                  0.116ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  142.025ms  table.parse                  0.039ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=  142.195ms  table.parse                  0.098ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  142.298ms  table.parse                  0.027ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=  142.473ms  table.parse                  0.109ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  142.597ms  table.parse                  0.039ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=  142.760ms  table.parse                  0.098ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  142.873ms  table.parse                  0.034ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=  143.063ms  table.parse                  0.120ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  143.164ms  table.parse                  0.026ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=  143.326ms  table.parse                  0.095ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  143.445ms  table.parse                  0.040ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=  143.642ms  table.parse                  0.127ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  143.766ms  table.parse                  0.032ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=  143.919ms  table.parse                  0.093ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=  144.017ms  table.parse                  0.027ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=  144.185ms  table.parse                  0.106ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=  144.288ms  table.parse                  0.038ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=  154.786ms  doc.parse                   15.510ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] bench doc.load n=7 min=16.828ms p50=18.380ms max=23.319ms
+[prof] bench find query="的" matches=3359 min=8.943ms p50=9.166ms max=9.527ms
+[prof] bench find query="阅读" matches=195 min=8.259ms p50=8.665ms max=9.501ms
+[prof] bench find query="Table" matches=0 min=8.463ms p50=8.671ms max=9.074ms
+[prof] bench find query="中英文" matches=172 min=8.478ms p50=8.597ms max=8.750ms
+[prof] bench find query="0123" matches=836 min=8.597ms p50=8.688ms max=9.225ms

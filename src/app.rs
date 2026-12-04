@@ -80,6 +80,7 @@ pub enum Message {
     LineUp,
     LineDown,
     ProbeFrame,
+    ProfileFrame(iced::time::Instant),
     QuickInput(String),
     QuickOpen(PathBuf),
     QuickOpenFirst,
@@ -281,10 +282,16 @@ impl App {
         let keys = iced::event::listen_with(key_event);
         let windows = if self.probe.is_some() {
             iced::window::events().filter_map(window_event_probe)
+        } else if crate::prof::on() {
+            iced::window::events().filter_map(window_event_profile)
         } else {
             iced::window::events().filter_map(window_event)
         };
-        iced::Subscription::batch([keys, windows])
+        let mut subscriptions = vec![keys, windows];
+        if crate::prof::on() {
+            subscriptions.push(iced::window::frames().map(Message::ProfileFrame));
+        }
+        iced::Subscription::batch(subscriptions)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -455,6 +462,7 @@ impl App {
                     self.notice = Some(String::from("有未保存修改，按 Ctrl+S 保存后再关闭"));
                     Task::none()
                 } else {
+                    crate::prof::report_frames();
                     self.persist_session();
                     self.win(iced::window::close)
                 }
@@ -491,6 +499,7 @@ impl App {
                     self.notice = Some(String::from("有未保存修改，按 Ctrl+S 保存后再关闭"));
                     Task::none()
                 } else {
+                    crate::prof::report_frames();
                     self.persist_session();
                     iced::window::close(id)
                 }
@@ -528,6 +537,7 @@ impl App {
             Message::Jump(index) => self.jump_block(index),
             Message::Scroll(viewport) => {
                 let offset = viewport.absolute_offset().y;
+                crate::prof::scroll_input();
                 self.viewport = Some(viewport);
                 self.anim_current = offset;
                 self.sync_ratio(offset);
@@ -594,6 +604,14 @@ impl App {
             Message::ProbeFrame => {
                 self.write_probe();
                 Task::none()
+            }
+            Message::ProfileFrame(at) => {
+                crate::prof::present_at(at);
+                if crate::prof::auto() {
+                    self.profile_tick()
+                } else {
+                    Task::none()
+                }
             }
             Message::QuickInput(query) => {
                 if let Some(quick) = self.quick.as_mut() {
@@ -793,6 +811,37 @@ impl App {
         }
     }
 
+    fn profile_tick(&mut self) -> Task<Message> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static STEP: AtomicU32 = AtomicU32::new(0);
+        let step = STEP.fetch_add(1, Ordering::Relaxed);
+        match step {
+            0 => {
+                crate::prof::mark("auto.scroll", "down 120 x 96px then up 60 x 138px");
+                self.scroll_by(96.0)
+            }
+            1..=119 => self.scroll_by(96.0),
+            120..=179 => self.scroll_by(-138.0),
+            180 => self.update(Message::OpenFind),
+            181..=185 => {
+                let query = ["的", "阅读", "Table", "中英文", "0123"][(step - 181) as usize];
+                self.update(Message::FindInput(String::from(query)))
+            }
+            186 => {
+                crate::prof::mark(
+                    "auto.search",
+                    &format!("query={:?} matches={}", self.find_input, self.matches.len()),
+                );
+                crate::prof::report_frames();
+                match self.window_id {
+                    Some(id) => iced::window::close(id),
+                    None => Task::none(),
+                }
+            }
+            _ => Task::none(),
+        }
+    }
+
     fn persist_session(&mut self) {
         if std::env::var_os("SUDU_NO_SESSION").is_some() {
             return;
@@ -893,6 +942,7 @@ impl App {
     }
 
     fn scroll_by(&mut self, delta: f32) -> Task<Message> {
+        crate::prof::scroll_input();
         let current = self
             .viewport
             .map(|viewport| viewport.absolute_offset().y)
@@ -929,7 +979,22 @@ impl App {
     }
 
     fn recompute_matches(&mut self) {
+        let span = crate::prof::span();
         self.matches = Arc::new(doc::find_matches(&self.doc, &self.find_input));
+        if let Some(elapsed) = span.elapsed() {
+            crate::prof::add(crate::prof::Bucket::Find, elapsed, 1);
+            crate::prof::report(
+                "find.full_text",
+                &span,
+                &format!(
+                    "query={:?} source_bytes={} blocks={} matches={}",
+                    self.find_input,
+                    self.doc.source.len(),
+                    self.doc.blocks.len(),
+                    self.matches.len()
+                ),
+            );
+        }
         self.current_match = if self.matches.is_empty() {
             None
         } else {
@@ -1080,6 +1145,8 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        crate::prof::first_view();
+        crate::prof::frame_begin();
         let all = theme::all();
         let t = &all[self.theme_idx];
         let pal = t.pal;
@@ -1827,6 +1894,14 @@ fn window_event_probe((id, event): (iced::window::Id, iced::window::Event)) -> O
         }
         other => window_event((id, other)),
     }
+}
+
+fn window_event_profile((id, event): (iced::window::Id, iced::window::Event)) -> Option<Message> {
+    match &event {
+        iced::window::Event::Opened { .. } => crate::prof::window_opened(),
+        _ => {}
+    }
+    window_event((id, event))
 }
 
 fn key_event(

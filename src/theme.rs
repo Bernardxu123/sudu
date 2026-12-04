@@ -72,6 +72,7 @@ fn pick(files: &[&str], family: &'static str, fallback: &'static str) -> Font {
 fn fonts() -> &'static Fonts {
     static FONTS: OnceLock<Fonts> = OnceLock::new();
     FONTS.get_or_init(|| {
+        let span = crate::prof::span();
         let sans = pick(&["msyh.ttc"], "Microsoft YaHei UI", "Segoe UI");
         let ui = pick(&["msyh.ttc"], "Microsoft YaHei UI", "Segoe UI");
         let mono = if has_font(&["consola.ttf"]) {
@@ -81,6 +82,13 @@ fn fonts() -> &'static Fonts {
         } else {
             Font::with_name("Courier New")
         };
+        if span.active() {
+            crate::prof::report(
+                "theme.fonts.locate",
+                &span,
+                &format!("sans={:?} mono={:?}", sans, mono),
+            );
+        }
         Fonts { sans, mono, ui }
     })
 }

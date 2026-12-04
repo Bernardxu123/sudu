@@ -100,12 +100,21 @@ pub fn quickstart() -> Doc {
 }
 
 pub fn load(path: &Path) -> Result<Doc, String> {
+    let span = crate::prof::span();
     let bytes = std::fs::read(path).map_err(|error| format!("读取失败：{error}"))?;
+    if span.active() {
+        crate::prof::report(
+            "doc.io.read",
+            &span,
+            &format!("bytes={} path={}", bytes.len(), path.display()),
+        );
+    }
     let text = String::from_utf8_lossy(&bytes);
     Ok(parse(&text, Some(path)))
 }
 
 pub fn parse(text: &str, path: Option<&Path>) -> Doc {
+    let span = crate::prof::span();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut options = Options::empty();
     options.insert(
@@ -118,7 +127,28 @@ pub fn parse(text: &str, path: Option<&Path>) -> Doc {
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         builder.event(event, range);
     }
-    builder.finish_all(text)
+    let doc = builder.finish_all(text);
+    if let Some(elapsed) = span.elapsed() {
+        let tables = doc
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.kind, BlockKind::Table(_)))
+            .count();
+        crate::prof::add(crate::prof::Bucket::DocParse, elapsed, 1);
+        crate::prof::report(
+            "doc.parse",
+            &span,
+            &format!(
+                "bytes={} blocks={} headings={} tables={} words={}",
+                text.len(),
+                doc.blocks.len(),
+                doc.headings.len(),
+                tables,
+                doc.words
+            ),
+        );
+    }
+    doc
 }
 
 pub fn rebuild_metadata(doc: &mut Doc) {

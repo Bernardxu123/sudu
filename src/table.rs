@@ -40,6 +40,32 @@ struct RawRow {
 }
 
 pub fn parse_gfm_table(source: &str, quote_depth: usize, path: Option<&Path>) -> Option<Table> {
+    let span = crate::prof::span();
+    let table = parse_gfm_table_inner(source, quote_depth, path);
+    if let Some(elapsed) = span.elapsed() {
+        crate::prof::add(crate::prof::Bucket::TableParse, elapsed, 1);
+        if let Some(table) = &table {
+            crate::prof::report(
+                "table.parse",
+                &span,
+                &format!(
+                    "gfm bytes={} rows={} cols={} cells={}",
+                    source.len(),
+                    table.rows,
+                    table.cols,
+                    table.cells.len()
+                ),
+            );
+        }
+    }
+    table
+}
+
+fn parse_gfm_table_inner(
+    source: &str,
+    quote_depth: usize,
+    path: Option<&Path>,
+) -> Option<Table> {
     let lines: Vec<String> = source
         .lines()
         .map(|line| strip_container_prefix(line, quote_depth))
@@ -296,6 +322,29 @@ struct HtmlRowDraft {
 }
 
 pub fn parse_html_table(html: &str, path: Option<&Path>) -> Option<Table> {
+    let span = crate::prof::span();
+    let table = parse_html_table_inner(html, path);
+    if let Some(elapsed) = span.elapsed() {
+        crate::prof::add(crate::prof::Bucket::TableParse, elapsed, 1);
+        if let Some(table) = &table {
+            crate::prof::report(
+                "table.parse",
+                &span,
+                &format!(
+                    "html bytes={} rows={} cols={} cells={} spans={}",
+                    html.len(),
+                    table.rows,
+                    table.cols,
+                    table.cells.len(),
+                    table.has_spans()
+                ),
+            );
+        }
+    }
+    table
+}
+
+fn parse_html_table_inner(html: &str, path: Option<&Path>) -> Option<Table> {
     let mut rows: Vec<HtmlRowDraft> = Vec::new();
     let mut in_thead = false;
     let mut current_row: Option<(Option<CellAlign>, Vec<HtmlCellDraft>)> = None;

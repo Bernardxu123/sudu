@@ -46,7 +46,16 @@ impl ImageStore {
                 return found.clone();
             }
         }
+        let span = crate::prof::span();
         let loaded = load_uncached(src, resolved.as_deref(), alt);
+        if let Some(elapsed) = span.elapsed() {
+            crate::prof::add(crate::prof::Bucket::ImageDecode, elapsed, 1);
+            crate::prof::report(
+                "image.load",
+                &span,
+                &format!("key={} kind={}", key, cached_kind(&loaded)),
+            );
+        }
         if let Ok(mut map) = self.inner.lock() {
             if map.len() >= 256 {
                 map.clear();
@@ -54,6 +63,14 @@ impl ImageStore {
             map.insert(key, loaded.clone());
         }
         loaded
+    }
+}
+
+fn cached_kind(image: &CachedImage) -> String {
+    match image {
+        CachedImage::Raster { width, height, .. } => format!("raster {width}x{height}"),
+        CachedImage::Svg { width, height, .. } => format!("svg {width}x{height}"),
+        CachedImage::Placeholder(_) => String::from("placeholder"),
     }
 }
 

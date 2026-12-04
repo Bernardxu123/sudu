@@ -1,0 +1,33 @@
+[prof] start pid=27220 auto=true
+[prof] t=    0.259ms  main.session                 0.017ms  theme=0 size=[1120.0, 820.0] last_path=-
+[prof] t=    0.970ms  main.window_icon             0.441ms  decoded=true
+[prof] t=    1.304ms  theme.fonts.locate           0.188ms  sans=Font { family: Name("Microsoft YaHei UI"), weight: Normal, stretch: Normal, style: Normal } mono=Font { family: Name("Consolas"), weight: Normal, stretch: Normal, style: Normal }
+[prof] t=    1.449ms  main.setup                   1.219ms  main() entry -> iced::application(..).run()
+[prof] t=    1.739ms  run.enter                 handing control to iced
+[prof] t=   11.500ms  doc.io.read                  4.760ms  bytes=4201 path=D:\AI\杂\素读\assets\sample.md
+[prof] t=   12.085ms  table.parse                  0.050ms  gfm bytes=280 rows=5 cols=3 cells=15
+[prof] t=   12.196ms  doc.parse                    0.316ms  bytes=4201 blocks=47 headings=11 tables=1 words=1019
+[prof] t=  747.388ms  app.view#1                renderer + font system ready
+[prof] t=  844.665ms  image.load                   0.040ms  key=D:\AI\杂\素读\assets\assets/架构 图.png kind=placeholder
+[prof] t=  844.730ms  doc.layout#1.shape           7.001ms  range=0..36 blocks=47 width=760.0
+[prof] t=  844.764ms  doc.layout#1                 7.034ms  height=2891.0
+[prof] t=  866.311ms  window.opened             winit window created
+[prof] t=  893.350ms  window.first_redraw       TTFF=880.989ms (event timestamp)
+[prof] t=  893.402ms  auto.scroll               down 120 x 96px then up 60 x 138px
+[prof] t= 3886.300ms  find.full_text               0.079ms  query="的" source_bytes=4201 blocks=47 matches=21
+[prof] t= 3889.996ms  table.render                 1.040ms  block=23 rows=5 cols=3 cells=15 width=760.0 total_w=462.4
+[prof] t= 3900.372ms  find.full_text               0.068ms  query="阅读" source_bytes=4201 blocks=47 matches=13
+[prof] t= 3917.094ms  find.full_text               0.065ms  query="Table" source_bytes=4201 blocks=47 matches=0
+[prof] t= 3933.721ms  find.full_text               0.069ms  query="中英文" source_bytes=4201 blocks=47 matches=0
+[prof] t= 3957.971ms  find.full_text               0.079ms  query="0123" source_bytes=4201 blocks=47 matches=1
+[prof] t= 3966.976ms  auto.search               query="0123" matches=1
+[prof] stat   frames.view+layout+draw   n=   187  p50=   0.09ms  p99=   2.90ms  max=   6.91ms
+[prof] stat   frames.scroll             n=   187  p50=   0.09ms  p99=   2.90ms  max=   6.91ms
+[prof] stat   frames.present_interval   n=   186  p50=  16.66ms  p99=  25.48ms  max=  33.13ms
+[prof] stat   table.re-render            n=     6  top: block23=6
+[prof] agg    doc.parse               n=     1  total=    0.315ms  avg=   0.315ms
+[prof] agg    table.parse             n=     1  total=    0.049ms  avg=   0.049ms
+[prof] agg    table.render            n=     6  total=    4.027ms  avg=   0.671ms
+[prof] agg    text.shape              n=   378  total=   25.888ms  avg=   0.068ms
+[prof] agg    image.decode            n=     1  total=    0.039ms  avg=   0.039ms
+[prof] agg    find                    n=     5  total=    0.346ms  avg=   0.069ms

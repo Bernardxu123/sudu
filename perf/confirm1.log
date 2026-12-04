@@ -1,0 +1,68 @@
+[prof] start pid=11464 auto=true
+[prof] t=    0.342ms  main.session                 0.033ms  theme=0 size=[1120.0, 820.0] last_path=-
+[prof] t=    0.966ms  main.window_icon             0.431ms  decoded=true
+[prof] t=    1.261ms  theme.fonts.locate           0.149ms  sans=Font { family: Name("Microsoft YaHei UI"), weight: Normal, stretch: Normal, style: Normal } mono=Font { family: Name("Consolas"), weight: Normal, stretch: Normal, style: Normal }
+[prof] t=    1.402ms  main.setup                   1.113ms  main() entry -> iced::application(..).run()
+[prof] t=    1.582ms  run.enter                 handing control to iced
+[prof] t=    6.954ms  doc.io.read                  0.504ms  bytes=1048671 path=D:\AI\杂\素读\tools\bench_1mb.md
+[prof] t=   13.416ms  table.parse                  0.259ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   13.630ms  table.parse                  0.094ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   13.861ms  table.parse                  0.144ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   13.980ms  table.parse                  0.044ms  html bytes=967 rows=6 cols=5 cells=26 spans=true
+[prof] t=   14.303ms  table.parse                  0.215ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   14.484ms  table.parse                  0.053ms  html bytes=774 rows=5 cols=5 cells=21 spans=true
+[prof] t=   14.725ms  table.parse                  0.159ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   14.927ms  table.parse                  0.045ms  html bytes=1160 rows=7 cols=5 cells=31 spans=true
+[prof] t=   15.152ms  table.parse                  0.141ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   15.304ms  table.parse                  0.070ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   15.579ms  table.parse                  0.190ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   15.695ms  table.parse                  0.039ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   15.907ms  table.parse                  0.141ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   16.029ms  table.parse                  0.044ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   16.265ms  table.parse                  0.169ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   16.406ms  table.parse                  0.034ms  html bytes=971 rows=6 cols=5 cells=26 spans=true
+[prof] t=   16.584ms  table.parse                  0.111ms  gfm bytes=966 rows=10 cols=8 cells=80
+[prof] t=   16.768ms  table.parse                  0.034ms  html bytes=777 rows=5 cols=5 cells=21 spans=true
+[prof] t=   16.983ms  table.parse                  0.144ms  gfm bytes=1158 rows=12 cols=8 cells=96
+[prof] t=   17.095ms  table.parse                  0.037ms  html bytes=1165 rows=7 cols=5 cells=31 spans=true
+[prof] t=   32.080ms  doc.parse                   21.770ms  bytes=1048671 blocks=5285 headings=43 tables=20 words=205189
+[prof] t=  752.888ms  app.view#1                renderer + font system ready
+[prof] t=  840.354ms  image.load                   0.393ms  key=D:\AI\杂\素读\tools\../assets/icon-preview.png kind=raster 256x256
+[prof] t=  845.199ms  image.load                   4.763ms  key=D:\AI\杂\素读\tools\../docs/settings.png kind=raster 1400x1025
+[prof] t=  847.837ms  table.render                 2.339ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t=  848.227ms  doc.layout#1.shape          13.773ms  range=0..19 blocks=5285 width=760.0
+[prof] t=  848.262ms  doc.layout#1                13.809ms  height=400651.0
+[prof] t=  871.965ms  window.opened             winit window created
+[prof] t=  896.748ms  window.first_redraw       TTFF=884.703ms (event timestamp)
+[prof] t=  896.793ms  auto.scroll               down 120 x 96px then up 60 x 138px
+[prof] t= 1112.253ms  image.load                   4.814ms  key=D:\AI\杂\素读\tools\../docs/reading.png kind=raster 1400x1025
+[prof] t= 1208.039ms  image.load                   0.112ms  key=D:\AI\杂\素读\tools\../assets/icons/settings.svg kind=svg 24x24
+[prof] t= 1480.952ms  image.load                   5.668ms  key=D:\AI\杂\素读\tools\../docs/night.png kind=raster 1400x1025
+[prof] t= 1573.895ms  image.load                   0.046ms  key=D:\AI\杂\素读\tools\../assets/does-not-exist.png kind=placeholder
+[prof] t= 1609.744ms  table.render                 2.517ms  block=47 rows=12 cols=8 cells=96 width=760.0 total_w=760.0
+[prof] t= 1974.423ms  image.load                   0.002ms  key=remote:https://example.com/bench.png kind=placeholder
+[prof] t= 2240.914ms  image.load                   0.615ms  key=D:\AI\杂\素读\tools\../assets/icon-256.png kind=raster 256x256
+[prof] t= 2375.830ms  table.render                 2.216ms  block=81 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3326.323ms  table.render                 2.672ms  block=47 rows=12 cols=8 cells=96 width=760.0 total_w=760.0
+[prof] t= 3904.618ms  find.full_text              10.281ms  query="的" source_bytes=1048671 blocks=5285 matches=3359
+[prof] t= 3912.211ms  table.render                 2.410ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3928.856ms  find.full_text               9.913ms  query="阅读" source_bytes=1048671 blocks=5285 matches=195
+[prof] t= 3933.150ms  table.render                 2.311ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3948.224ms  find.full_text              10.833ms  query="Table" source_bytes=1048671 blocks=5285 matches=0
+[prof] t= 3952.523ms  table.render                 2.271ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3970.721ms  find.full_text               9.434ms  query="中英文" source_bytes=1048671 blocks=5285 matches=172
+[prof] t= 3973.165ms  table.render                 2.149ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3988.887ms  find.full_text              10.237ms  query="0123" source_bytes=1048671 blocks=5285 matches=836
+[prof] t= 3992.759ms  table.render                 3.444ms  block=13 rows=10 cols=8 cells=80 width=760.0 total_w=748.8
+[prof] t= 3996.174ms  table.render                 1.048ms  block=30 rows=7 cols=5 cells=31 width=760.0 total_w=457.4
+[prof] t= 4002.271ms  auto.search               query="0123" matches=836
+[prof] stat   frames.view+layout+draw   n=   180  p50=   0.12ms  p99=   5.69ms  max=  10.29ms
+[prof] stat   frames.scroll             n=   180  p50=   0.12ms  p99=   5.69ms  max=  10.29ms
+[prof] stat   frames.present_interval   n=   186  p50=  16.68ms  p99=  32.66ms  max=  40.80ms
+[prof] stat   table.re-render            n=    19  top: block30=7 block13=6 block64=2 block47=2 block98=1 block81=1
+[prof] agg    doc.parse               n=     1  total=   21.732ms  avg=  21.732ms
+[prof] agg    table.parse             n=    20  total=    2.156ms  avg=   0.108ms
+[prof] agg    table.render            n=    19  total=   30.434ms  avg=   1.602ms
+[prof] agg    text.shape              n=  2363  total=   75.863ms  avg=   0.032ms
+[prof] agg    image.decode            n=     8  total=   16.380ms  avg=   2.048ms
+[prof] agg    find                    n=     5  total=   50.682ms  avg=  10.136ms
