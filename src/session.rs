@@ -7,6 +7,7 @@ pub struct Session {
     pub recent_ratios: Vec<(String, f32)>,
     pub theme_idx: usize,
     pub font_scale: f32,
+    pub width_mode: usize,
     pub sidebar_open: bool,
     pub window_size: [f32; 2],
     pub window_pos: Option<[f32; 2]>,
@@ -21,6 +22,7 @@ impl Default for Session {
             recent_ratios: Vec::new(),
             theme_idx: 0,
             font_scale: 1.0,
+            width_mode: 1,
             sidebar_open: false,
             window_size: [1120.0, 820.0],
             window_pos: None,
@@ -92,8 +94,9 @@ pub fn to_json(session: &Session) -> String {
         None => out.push_str("  \"last_path\": null,\n"),
     }
     out.push_str(&format!("  \"scroll_ratio\": {:.6},\n", session.scroll_ratio.clamp(0.0, 1.0)));
-    out.push_str(&format!("  \"theme_idx\": {},\n", session.theme_idx % 4));
+    out.push_str(&format!("  \"theme_idx\": {},\n", session.theme_idx % crate::theme::COUNT));
     out.push_str(&format!("  \"font_scale\": {:.3},\n", session.font_scale.clamp(0.8, 1.6)));
+    out.push_str(&format!("  \"width_mode\": {},\n", session.width_mode.min(2)));
     out.push_str(&format!("  \"sidebar_open\": {},\n", session.sidebar_open));
     out.push_str(&format!(
         "  \"window_size\": [{:.1}, {:.1}],\n",
@@ -153,10 +156,13 @@ pub fn parse_json(raw: &str) -> Option<Session> {
                 session.scroll_ratio = parser.read_number()?.clamp(0.0, 1.0);
             }
             "theme_idx" => {
-                session.theme_idx = (parser.read_number()?.max(0.0) as usize) % 4;
+                session.theme_idx = (parser.read_number()?.max(0.0) as usize) % crate::theme::COUNT;
             }
             "font_scale" => {
                 session.font_scale = parser.read_number()?.clamp(0.8, 1.6);
+            }
+            "width_mode" => {
+                session.width_mode = (parser.read_number()?.max(0.0) as usize).min(2);
             }
             "sidebar_open" => {
                 session.sidebar_open = parser.read_bool()?;
@@ -416,8 +422,9 @@ mod tests {
         let mut s = Session::default();
         s.last_path = Some(String::from(r"D:\文档\中文\测试.md"));
         s.scroll_ratio = 0.425;
-        s.theme_idx = 2;
+        s.theme_idx = 4;
         s.font_scale = 1.15;
+        s.width_mode = 2;
         s.sidebar_open = true;
         s.window_size = [1280.0, 900.0];
         s.window_pos = Some([120.0, 60.0]);
@@ -426,7 +433,8 @@ mod tests {
         let json = to_json(&s);
         let parsed = parse_json(&json).expect("parse session");
         assert_eq!(parsed.last_path, s.last_path);
-        assert_eq!(parsed.theme_idx, 2);
+        assert_eq!(parsed.theme_idx, 4);
+        assert_eq!(parsed.width_mode, 2);
         assert!(parsed.sidebar_open);
         assert_eq!(parsed.window_pos, Some([120.0, 60.0]));
         assert_eq!(parsed.recent_ratios.len(), 1);

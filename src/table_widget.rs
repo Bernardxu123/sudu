@@ -1,4 +1,4 @@
-use crate::theme::Palette;
+use crate::theme::{mix_rgb, Palette, RADIUS_SM};
 use iced::advanced::layout;
 use iced::advanced::mouse;
 use iced::advanced::overlay;
@@ -31,24 +31,14 @@ pub struct TablePalette {
 impl TablePalette {
     pub fn from_palette(pal: Palette, has_rowspan: bool) -> Self {
         Self {
-            bg: pal.bg,
-            header_bg: pal.panel,
-            zebra_bg: mix_color(pal.bg, pal.panel, 0.48),
-            hover_bg: mix_color(pal.bg, pal.selection, 0.32),
-            border: pal.border,
-            header_border: mix_color(pal.border, pal.muted, 0.36),
+            bg: pal.bg_canvas,
+            header_bg: mix_rgb(pal.bg_canvas, pal.bg_sidebar, 0.85),
+            zebra_bg: mix_rgb(pal.bg_canvas, pal.bg_sidebar, 0.35),
+            hover_bg: mix_rgb(pal.bg_canvas, pal.bg_hover, 0.65),
+            border: pal.border_subtle,
+            header_border: pal.border_strong,
             zebra: !has_rowspan,
         }
-    }
-}
-
-fn mix_color(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
     }
 }
 
@@ -481,7 +471,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TableView<'a,
         renderer.fill_quad(
             renderer::Quad {
                 bounds,
-                border: border::rounded(4.0),
+                border: border::rounded(RADIUS_SM),
                 snap: true,
                 ..renderer::Quad::default()
             },
@@ -497,48 +487,33 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TableView<'a,
             }
         }
 
-        for cell in &self.cells {
-            let end_c = (cell.col + cell.colspan).min(self.cols);
-            let end_r = (cell.row + cell.rowspan).min(self.rows);
-            let span_c = end_c.saturating_sub(cell.col).max(1);
-            let span_r = end_r.saturating_sub(cell.row).max(1);
-            let cell_x = bounds.x + state.col_xs[cell.col];
-            let cell_y = bounds.y + state.row_ys[cell.row];
-            let box_w: f32 = state.col_widths[cell.col..end_c].iter().sum::<f32>()
-                + span_c.saturating_sub(1) as f32;
-            let box_h: f32 = state.row_heights[cell.row..end_r].iter().sum::<f32>()
-                + span_r.saturating_sub(1) as f32;
-
-            let is_hovered = !cell.header
-                && cell.rowspan == 1
-                && state.hovered_row == Some(cell.row);
-            let bg = if cell.header {
+        for r in 0..self.rows {
+            let is_header = state.row_is_header[r];
+            let is_hovered = !is_header && state.hovered_row == Some(r);
+            let row_bg = if is_header {
                 Some(self.palette.header_bg)
             } else if is_hovered {
                 Some(self.palette.hover_bg)
-            } else if self.palette.zebra && row_bg_index[cell.row] % 2 == 1 {
+            } else if self.palette.zebra && row_bg_index[r] % 2 == 1 {
                 Some(self.palette.zebra_bg)
             } else {
                 None
             };
-
-            if let Some(bg) = bg {
-                let top_left = if cell.row == 0 && cell.col == 0 { 3.0 } else { 0.0 };
-                let top_right = if cell.row == 0 && end_c == self.cols { 3.0 } else { 0.0 };
-                let bottom_left = if end_r == self.rows && cell.col == 0 { 3.0 } else { 0.0 };
-                let bottom_right = if end_r == self.rows && end_c == self.cols { 3.0 } else { 0.0 };
+            if let Some(bg) = row_bg {
+                let top_r = if r == 0 { 5.0 } else { 0.0 };
+                let bot_r = if r + 1 == self.rows { 5.0 } else { 0.0 };
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: Rectangle::new(
-                            iced::Point::new(cell_x, cell_y),
-                            Size::new(box_w, box_h),
+                            iced::Point::new(bounds.x + 1.0, bounds.y + state.row_ys[r]),
+                            Size::new((bounds.width - 2.0).max(0.0), state.row_heights[r]),
                         ),
                         border: Border {
                             radius: border::Radius {
-                                top_left,
-                                top_right,
-                                bottom_right,
-                                bottom_left,
+                                top_left: top_r,
+                                top_right: top_r,
+                                bottom_right: bot_r,
+                                bottom_left: bot_r,
                             },
                             ..Border::default()
                         },
@@ -570,7 +545,6 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TableView<'a,
         for r in 0..self.rows.saturating_sub(1) {
             let line_y = bounds.y + state.row_ys[r] + state.row_heights[r];
             let is_header_sep = state.row_is_header[r] && !state.row_is_header[r + 1];
-            let thickness = if is_header_sep { 1.5 } else { 1.0 };
             let color = if is_header_sep {
                 self.palette.header_border
             } else {
@@ -594,7 +568,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TableView<'a,
                     renderer::Quad {
                         bounds: Rectangle::new(
                             iced::Point::new(start_x, line_y),
-                            Size::new((end_x - start_x).max(0.0), thickness),
+                            Size::new((end_x - start_x).max(0.0), 1.0),
                         ),
                         snap: true,
                         ..renderer::Quad::default()
@@ -604,35 +578,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TableView<'a,
             }
         }
 
-        for c in 0..self.cols.saturating_sub(1) {
-            let line_x = bounds.x + state.col_xs[c] + state.col_widths[c];
-            for r in 0..self.rows {
-                if spans_horizontal[r][c] {
-                    continue;
-                }
-                let start_y = if r == 0 {
-                    bounds.y + 1.0
-                } else {
-                    bounds.y + state.row_ys[r] - 1.0
-                };
-                let end_y = if r + 1 == self.rows {
-                    bounds.y + bounds.height - 1.0
-                } else {
-                    bounds.y + state.row_ys[r] + state.row_heights[r] + 1.0
-                };
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle::new(
-                            iced::Point::new(line_x, start_y),
-                            Size::new(1.0, (end_y - start_y).max(0.0)),
-                        ),
-                        snap: true,
-                        ..renderer::Quad::default()
-                    },
-                    self.palette.border,
-                );
-            }
-        }
+        let _ = spans_horizontal;
 
         renderer.fill_quad(
             renderer::Quad {
@@ -640,7 +586,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TableView<'a,
                 border: Border {
                     color: self.palette.border,
                     width: 1.0,
-                    radius: 4.0.into(),
+                    radius: RADIUS_SM.into(),
                 },
                 snap: true,
                 ..renderer::Quad::default()

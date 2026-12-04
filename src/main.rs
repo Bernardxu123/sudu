@@ -13,6 +13,7 @@ mod smooth;
 mod table;
 mod table_widget;
 mod theme;
+mod ui;
 
 use std::path::{Path, PathBuf};
 

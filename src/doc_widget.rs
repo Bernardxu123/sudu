@@ -6,7 +6,7 @@ use crate::editor::{
 use crate::images::{CachedImage, ImageStore};
 use crate::table::{CellAlign, Table};
 use crate::table_widget::{allocate_column_widths, TablePalette};
-use crate::theme::Palette;
+use crate::theme::{mix_rgb, Palette, RADIUS_SM};
 use iced::advanced::graphics::text::{cosmic_text, Paragraph};
 use iced::advanced::input_method::{self, InputMethod, Purpose};
 use iced::advanced::layout;
@@ -1166,7 +1166,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                             snap: true,
                             ..Default::default()
                         },
-                        self.pal.border,
+                        self.pal.border_subtle,
                     );
                 }
                 BlockContent::Image {
@@ -1197,7 +1197,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                         let _ = caption_text;
                         let origin = Point::new(bounds.x + caption_pos.x, block_y + caption_pos.y);
                         use iced::advanced::text::Renderer as _;
-                        renderer.fill_paragraph(cap, origin, self.pal.muted, *viewport);
+                        renderer.fill_paragraph(cap, origin, self.pal.text_muted, *viewport);
                     }
                     if show_caret && self.caret.block == idx {
                         use iced::advanced::Renderer as _;
@@ -1241,19 +1241,23 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                     } else if let Some(m) = marker {
                         let marker_pos =
                             Point::new(bounds.x + marker_origin.x, block_y + marker_origin.y);
-                        let m_par = Paragraph::with_text(iced::advanced::Text {
-                            content: m.as_str(),
-                            bounds: Size::new(60.0, self.size * 2.0),
-                            size: iced::Pixels(self.size),
-                            line_height: LineHeight::Relative(self.line),
-                            font: self.body_font,
-                            align_x: TextAlignment::Left,
-                            align_y: iced::alignment::Vertical::Top,
-                            shaping: Shaping::Auto,
-                            wrapping: Wrapping::None,
-                        });
                         use iced::advanced::text::Renderer as _;
-                        renderer.fill_paragraph(&m_par, marker_pos, self.pal.muted, *viewport);
+                        renderer.fill_text(
+                            iced::advanced::Text {
+                                content: m.clone(),
+                                bounds: Size::new(60.0, self.size * 2.0),
+                                size: iced::Pixels(self.size),
+                                line_height: LineHeight::Relative(self.line),
+                                font: self.body_font,
+                                align_x: TextAlignment::Left,
+                                align_y: iced::alignment::Vertical::Top,
+                                shaping: Shaping::Auto,
+                                wrapping: Wrapping::None,
+                            },
+                            marker_pos,
+                            self.pal.text_muted,
+                            *viewport,
+                        );
                     }
 
                     if let Some(rects) = state.highlights.get(&idx) {
@@ -1970,8 +1974,8 @@ fn block_insets(kind: &BlockKind) -> (f32, f32, f32, f32) {
         BlockKind::Heading(2) => (0.0, 12.0, 0.0, 4.0),
         BlockKind::Heading(3) => (0.0, 10.0, 0.0, 2.0),
         BlockKind::Heading(_) => (0.0, 8.0, 0.0, 2.0),
-        BlockKind::Code { .. } => (12.0, 10.0, 12.0, 10.0),
-        BlockKind::Quote => (14.0, 4.0, 12.0, 4.0),
+        BlockKind::Code { .. } => (14.0, 12.0, 14.0, 12.0),
+        BlockKind::Quote => (18.0, 5.0, 12.0, 5.0),
         BlockKind::ListItem { indent, .. } => (8.0 + *indent as f32 * 18.0, 2.0, 0.0, 2.0),
         _ => (0.0, 0.0, 0.0, 0.0),
     }
@@ -2146,18 +2150,18 @@ fn shape_runs(
             let color = if *is_preedit || run.link.is_some() {
                 pal.accent
             } else if quote {
-                pal.muted
+                pal.text_secondary
             } else {
-                pal.text
+                pal.text_primary
             };
             let mut highlight_bg = None;
             let mut highlight_border = Border::default();
             if run.code && !code_block {
-                highlight_bg = Some(pal.code_bg);
+                highlight_bg = Some(pal.bg_code);
                 highlight_border = Border {
-                    color: pal.border,
+                    color: pal.border_subtle,
                     width: 1.0,
-                    radius: 3.0.into(),
+                    radius: 4.0.into(),
                 };
             }
 
@@ -2197,7 +2201,7 @@ fn shape_runs(
             Span::new(String::from(" "))
                 .size(size)
                 .font(font)
-                .color(pal.text),
+                .color(pal.text_primary),
         );
         meta.push(SpanVisualMeta {
             highlight_bg: None,
@@ -2206,7 +2210,7 @@ fn shape_runs(
             underline: false,
             strikethrough: false,
             link: None,
-            color: pal.text,
+            color: pal.text_primary,
             size,
             line_height: line_height_rel,
         });
@@ -2670,7 +2674,7 @@ fn draw_active_block_cue(
 ) {
     use iced::advanced::Renderer as _;
     let accent = Color { a: 0.35, ..pal.accent };
-    if matches!(kind, BlockKind::Quote) {
+    if matches!(kind, BlockKind::Quote | BlockKind::Heading(_)) {
         return;
     }
     renderer.fill_quad(
@@ -2704,70 +2708,80 @@ fn draw_block_chrome(
                 renderer::Quad {
                     bounds: rect,
                     border: Border {
-                        color: if active_edit { pal.accent } else { pal.border },
+                        color: if active_edit { pal.accent } else { pal.border_subtle },
                         width: 1.0,
-                        radius: 4.0.into(),
+                        radius: 8.0.into(),
                     },
                     snap: true,
                     ..Default::default()
                 },
-                pal.code_bg,
+                pal.bg_code,
             );
             if !lang.is_empty() || active_edit {
                 let tag = if lang.is_empty() { "code" } else { lang.as_str() };
                 let tag_size = (base_size * 0.72).clamp(10.0, 12.0);
-                let par = Paragraph::with_text(iced::advanced::Text {
-                    content: tag,
-                    bounds: Size::new(140.0, 24.0),
-                    size: iced::Pixels(tag_size),
+                use iced::advanced::text::Renderer as _;
+                renderer.fill_text(
+                    iced::advanced::Text {
+                        content: tag.to_string(),
+                        bounds: Size::new(140.0, 24.0),
+                        size: iced::Pixels(tag_size),
+                        line_height: LineHeight::Relative(1.2),
+                        font: mono_font,
+                        align_x: TextAlignment::Right,
+                        align_y: iced::alignment::Vertical::Top,
+                        shaping: Shaping::Auto,
+                        wrapping: Wrapping::None,
+                    },
+                    Point::new(rect.x + rect.width - 12.0, rect.y + 8.0),
+                    pal.text_muted,
+                    *viewport,
+                );
+            }
+        }
+        BlockKind::Quote => {
+            let bar_color = if active_edit {
+                pal.accent
+            } else {
+                mix_rgb(pal.border_strong, pal.text_muted, 0.35)
+            };
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(
+                        Point::new(rect.x + 2.0, rect.y + 3.0),
+                        Size::new(3.0, (rect.height - 6.0).max(10.0)),
+                    ),
+                    border: border::rounded(1.5),
+                    ..Default::default()
+                },
+                bar_color,
+            );
+        }
+        BlockKind::Heading(level) if active_edit => {
+            let count = (*level as usize).clamp(1, 6);
+            let label = "#".repeat(count);
+            let h_size = block_font_size(base_size, &block.kind);
+            let (_, pad_t, _, _) = block_insets(&block.kind);
+            let ty = rect.y + pad_t + ((h_size * 1.35 - 13.5) * 0.5).max(0.0);
+            let gutter_color = Color {
+                a: 0.72,
+                ..pal.text_muted
+            };
+            use iced::advanced::text::Renderer as _;
+            renderer.fill_text(
+                iced::advanced::Text {
+                    content: label,
+                    bounds: Size::new(64.0, 20.0),
+                    size: iced::Pixels(11.5),
                     line_height: LineHeight::Relative(1.2),
                     font: mono_font,
                     align_x: TextAlignment::Right,
                     align_y: iced::alignment::Vertical::Top,
                     shaping: Shaping::Auto,
                     wrapping: Wrapping::None,
-                });
-                let tw = par.min_bounds().width;
-                use iced::advanced::text::Renderer as _;
-                renderer.fill_paragraph(
-                    &par,
-                    Point::new(rect.x + rect.width - tw - 10.0, rect.y + 5.0),
-                    pal.muted,
-                    *viewport,
-                );
-            }
-        }
-        BlockKind::Quote => {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(rect.x + 2.0, rect.y + 2.0),
-                        Size::new(3.0, (rect.height - 4.0).max(8.0)),
-                    ),
-                    border: border::rounded(1.5),
-                    ..Default::default()
                 },
-                if active_edit { pal.accent } else { pal.border },
-            );
-        }
-        BlockKind::Heading(level) if active_edit => {
-            let label = format!("H{}", level);
-            let par = Paragraph::with_text(iced::advanced::Text {
-                content: label.as_str(),
-                bounds: Size::new(30.0, 20.0),
-                size: iced::Pixels(10.5),
-                line_height: LineHeight::Relative(1.2),
-                font: mono_font,
-                align_x: TextAlignment::Right,
-                align_y: iced::alignment::Vertical::Top,
-                shaping: Shaping::Auto,
-                wrapping: Wrapping::None,
-            });
-            use iced::advanced::text::Renderer as _;
-            renderer.fill_paragraph(
-                &par,
-                Point::new(rect.x - 36.0, rect.y + 12.0),
-                pal.muted,
+                Point::new(rect.x - 12.0, ty),
+                gutter_color,
                 *viewport,
             );
         }
@@ -2781,14 +2795,14 @@ fn draw_checkbox(renderer: &mut iced::Renderer, rect: Rectangle, checked: bool, 
         renderer::Quad {
             bounds: rect,
             border: Border {
-                color: if checked { pal.accent } else { pal.muted },
+                color: if checked { pal.accent } else { pal.text_muted },
                 width: 1.4,
-                radius: 3.0.into(),
+                radius: 4.0.into(),
             },
             snap: true,
             ..Default::default()
         },
-        if checked { pal.accent } else { pal.bg },
+        if checked { pal.accent } else { pal.bg_canvas },
     );
     if checked {
         let inset = rect.width * 0.28;
@@ -2798,10 +2812,10 @@ fn draw_checkbox(renderer: &mut iced::Renderer, rect: Rectangle, checked: bool, 
                     Point::new(rect.x + inset, rect.y + inset),
                     Size::new(rect.width - inset * 2.0, rect.height - inset * 2.0),
                 ),
-                border: border::rounded(1.5),
+                border: border::rounded(2.0),
                 ..Default::default()
             },
-            pal.bg,
+            pal.bg_canvas,
         );
     }
 }
@@ -2823,18 +2837,18 @@ fn draw_cached_image(
             renderer::Quad {
                 bounds: rect,
                 border: Border {
-                    color: pal.border,
+                    color: pal.border_subtle,
                     width: 1.0,
-                    radius: 4.0.into(),
+                    radius: RADIUS_SM.into(),
                 },
                 snap: true,
                 ..Default::default()
             },
-            pal.panel,
+            pal.bg_sidebar,
         );
         use iced::advanced::image::Renderer as _;
         let mut img = core_image::Image::new(handle.clone());
-        img.border_radius = 4.0.into();
+        img.border_radius = RADIUS_SM.into();
         renderer.draw_image(img, rect, clip);
         }
         CachedImage::Svg { handle, .. } => {
@@ -2842,14 +2856,14 @@ fn draw_cached_image(
                 renderer::Quad {
                     bounds: rect,
                     border: Border {
-                        color: pal.border,
+                        color: pal.border_subtle,
                         width: 1.0,
-                        radius: 4.0.into(),
+                        radius: RADIUS_SM.into(),
                     },
                     snap: true,
                     ..Default::default()
                 },
-                pal.panel,
+                pal.bg_sidebar,
             );
             use iced::advanced::svg::Renderer as _;
             renderer.draw_svg(core_svg::Svg::new(handle.clone()), rect, clip);
@@ -2872,33 +2886,35 @@ fn draw_image_placeholder(
         renderer::Quad {
             bounds: rect,
             border: Border {
-                color: pal.border,
+                color: pal.border_subtle,
                 width: 1.0,
-                radius: 6.0.into(),
+                radius: RADIUS_SM.into(),
             },
             snap: true,
             ..Default::default()
         },
-        pal.panel,
+        pal.bg_sidebar,
     );
     let Some(label) = label else {
         return;
     };
-    let par = Paragraph::with_text(iced::advanced::Text {
-        content: label,
-        bounds: Size::new((rect.width - 20.0).max(40.0), rect.height),
-        size: iced::Pixels(13.5),
-        line_height: LineHeight::Relative(1.4),
-        font: Font::DEFAULT,
-        align_x: TextAlignment::Center,
-        align_y: iced::alignment::Vertical::Top,
-        shaping: Shaping::Auto,
-        wrapping: Wrapping::WordOrGlyph,
-    });
-    let height = par.min_bounds().height;
-    let y = rect.y + ((rect.height - height) * 0.5).max(8.0);
     use iced::advanced::text::Renderer as _;
-    renderer.fill_paragraph(&par, Point::new(rect.x + 10.0, y), pal.muted, clip);
+    renderer.fill_text(
+        iced::advanced::Text {
+            content: label.to_string(),
+            bounds: Size::new((rect.width - 20.0).max(40.0), rect.height),
+            size: iced::Pixels(13.5),
+            line_height: LineHeight::Relative(1.4),
+            font: Font::DEFAULT,
+            align_x: TextAlignment::Center,
+            align_y: iced::alignment::Vertical::Center,
+            shaping: Shaping::Auto,
+            wrapping: Wrapping::WordOrGlyph,
+        },
+        Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5),
+        pal.text_muted,
+        clip,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2919,6 +2935,7 @@ fn paint_search_rects(
         renderer.fill_quad(
             renderer::Quad {
                 bounds: clipped,
+                border: border::rounded(2.5),
                 ..Default::default()
             },
             color,
@@ -3045,7 +3062,7 @@ fn draw_materialized_table(
     renderer.fill_quad(
         renderer::Quad {
             bounds: table_bounds,
-            border: border::rounded(4.0),
+            border: border::rounded(RADIUS_SM),
             snap: true,
             ..Default::default()
         },
@@ -3061,33 +3078,33 @@ fn draw_materialized_table(
         }
     }
 
-    for cell in &table.cells {
-        let abs_box = Rectangle::new(
-            Point::new(origin.x + cell.box_rect.x, origin.y + cell.box_rect.y),
-            cell.box_rect.size(),
-        );
-        let is_hovered = !cell.header && cell.rowspan == 1 && hovered_row == Some(cell.row);
-        let bg = if cell.header {
+    for r in 0..table.rows {
+        let is_header = table.row_is_header[r];
+        let is_hovered = !is_header && !table.has_rowspan && hovered_row == Some(r);
+        let row_bg = if is_header {
             Some(tp.header_bg)
         } else if is_hovered {
             Some(tp.hover_bg)
-        } else if tp.zebra && row_bg_index[cell.row] % 2 == 1 {
+        } else if tp.zebra && !table.has_rowspan && row_bg_index[r] % 2 == 1 {
             Some(tp.zebra_bg)
         } else {
             None
         };
-        if let Some(bg) = bg {
-            let end_c = (cell.col + cell.colspan).min(table.cols);
-            let end_r = (cell.row + cell.rowspan).min(table.rows);
+        if let Some(bg) = row_bg {
+            let top_r = if r == 0 { 5.0 } else { 0.0 };
+            let bot_r = if r + 1 == table.rows { 5.0 } else { 0.0 };
             renderer.fill_quad(
                 renderer::Quad {
-                    bounds: abs_box,
+                    bounds: Rectangle::new(
+                        Point::new(origin.x + 1.0, origin.y + table.row_ys[r]),
+                        Size::new((table.total_w - 2.0).max(0.0), table.row_heights[r]),
+                    ),
                     border: Border {
                         radius: border::Radius {
-                            top_left: if cell.row == 0 && cell.col == 0 { 3.0 } else { 0.0 },
-                            top_right: if cell.row == 0 && end_c == table.cols { 3.0 } else { 0.0 },
-                            bottom_right: if end_r == table.rows && end_c == table.cols { 3.0 } else { 0.0 },
-                            bottom_left: if end_r == table.rows && cell.col == 0 { 3.0 } else { 0.0 },
+                            top_left: top_r,
+                            top_right: top_r,
+                            bottom_right: bot_r,
+                            bottom_left: bot_r,
                         },
                         ..Default::default()
                     },
@@ -3099,8 +3116,31 @@ fn draw_materialized_table(
         }
     }
 
+    if table.has_rowspan {
+        for cell in &table.cells {
+            if cell.header {
+                continue;
+            }
+            let is_hovered = cell.rowspan == 1 && hovered_row == Some(cell.row);
+            if !is_hovered {
+                continue;
+            }
+            let abs_box = Rectangle::new(
+                Point::new(origin.x + cell.box_rect.x, origin.y + cell.box_rect.y),
+                cell.box_rect.size(),
+            );
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: abs_box,
+                    snap: true,
+                    ..Default::default()
+                },
+                tp.hover_bg,
+            );
+        }
+    }
+
     let mut spans_v = vec![vec![false; table.cols]; table.rows.saturating_sub(1)];
-    let mut spans_h = vec![vec![false; table.cols.saturating_sub(1)]; table.rows];
     for cell in &table.cells {
         let end_c = (cell.col + cell.colspan).min(table.cols);
         let end_r = (cell.row + cell.rowspan).min(table.rows);
@@ -3109,17 +3149,11 @@ fn draw_materialized_table(
                 spans_v[r][c] = true;
             }
         }
-        for r in cell.row..end_r {
-            for c in cell.col..end_c.saturating_sub(1) {
-                spans_h[r][c] = true;
-            }
-        }
     }
 
     for r in 0..table.rows.saturating_sub(1) {
         let line_y = origin.y + table.row_ys[r] + table.row_heights[r];
         let is_hdr_sep = table.row_is_header[r] && !table.row_is_header[r + 1];
-        let thickness = if is_hdr_sep { 1.5 } else { 1.0 };
         let color = if is_hdr_sep { tp.header_border } else { tp.border };
         for c in 0..table.cols {
             if spans_v[r][c] {
@@ -3135,38 +3169,12 @@ fn draw_materialized_table(
                 renderer::Quad {
                     bounds: Rectangle::new(
                         Point::new(sx, line_y),
-                        Size::new((ex - sx).max(0.0), thickness),
+                        Size::new((ex - sx).max(0.0), 1.0),
                     ),
                     snap: true,
                     ..Default::default()
                 },
                 color,
-            );
-        }
-    }
-
-    for c in 0..table.cols.saturating_sub(1) {
-        let line_x = origin.x + table.col_xs[c] + table.col_widths[c];
-        for r in 0..table.rows {
-            if spans_h[r][c] {
-                continue;
-            }
-            let sy = if r == 0 { origin.y + 1.0 } else { origin.y + table.row_ys[r] - 1.0 };
-            let ey = if r + 1 == table.rows {
-                origin.y + table.total_h - 1.0
-            } else {
-                origin.y + table.row_ys[r] + table.row_heights[r] + 1.0
-            };
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(line_x, sy),
-                        Size::new(1.0, (ey - sy).max(0.0)),
-                    ),
-                    snap: true,
-                    ..Default::default()
-                },
-                tp.border,
             );
         }
     }
@@ -3177,7 +3185,7 @@ fn draw_materialized_table(
             border: Border {
                 color: tp.border,
                 width: 1.0,
-                radius: 4.0.into(),
+                radius: RADIUS_SM.into(),
             },
             snap: true,
             ..Default::default()
@@ -3254,23 +3262,28 @@ fn draw_table_scrollbar(
     use iced::advanced::Renderer as _;
     renderer.fill_quad(
         renderer::Quad {
-            bounds: Rectangle::new(origin, Size::new(view_w, 7.0)),
-            border: border::rounded(3.5),
+            bounds: Rectangle::new(origin, Size::new(view_w, 6.0)),
+            border: border::rounded(3.0),
             ..Default::default()
         },
-        pal.panel,
+        pal.bg_sidebar,
     );
     let max_s = (total_w - view_w).max(1.0);
     let thumb_w = (view_w / total_w * view_w).clamp(28.0, view_w);
     let travel = (view_w - thumb_w).max(0.0);
     let thumb_x = (scroll_x / max_s).clamp(0.0, 1.0) * travel;
+    let thumb_color = if dragging {
+        pal.accent
+    } else {
+        mix_rgb(pal.bg_canvas, pal.text_muted, 0.42)
+    };
     renderer.fill_quad(
         renderer::Quad {
-            bounds: Rectangle::new(Point::new(origin.x + thumb_x, origin.y), Size::new(thumb_w, 7.0)),
-            border: border::rounded(3.5),
+            bounds: Rectangle::new(Point::new(origin.x + thumb_x, origin.y), Size::new(thumb_w, 6.0)),
+            border: border::rounded(3.0),
             ..Default::default()
         },
-        if dragging { pal.accent } else { pal.muted },
+        thumb_color,
     );
 }
 

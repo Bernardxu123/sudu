@@ -5,7 +5,10 @@ use crate::images::ImageStore;
 use crate::offsets;
 use crate::session::{self, Session};
 use crate::table::CellAlign;
-use crate::theme::{self, Palette, Theme};
+use crate::theme::{
+    self, Palette, Theme, RADIUS_PILL, UI_THEME_ORDER,
+};
+use crate::ui::{icons, styles};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::Button;
 use iced::widget::text::Wrapping;
@@ -13,7 +16,7 @@ use iced::widget::{
     button, column, container, mouse_area, operation, row, scrollable, stack, svg, text,
     text_input, Column, Row, Space,
 };
-use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Shadow, Size, Task};
+use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Size, Task};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU32;
@@ -36,18 +39,26 @@ pub struct QuickState {
 pub enum Message {
     NextTheme,
     SetTheme(usize),
+    SetWidthMode(usize),
     FontInc,
     FontDec,
     ToggleSidebar,
     ToggleSettings,
     ToggleEdit,
+    SetEditing(bool),
     Save,
     CloseSettings,
     ToggleAbout,
     CloseAbout,
     OpenFind,
+    OpenReplace,
     CloseFind,
     FindInput(String),
+    ToggleFindCase,
+    ToggleReplaceRow,
+    ReplaceInput(String),
+    ReplaceCurrent,
+    ReplaceAll,
     FindNext,
     FindPrev,
     OpenFile,
@@ -107,6 +118,7 @@ pub struct App {
     session: Session,
     theme_idx: usize,
     font_scale: f32,
+    width_mode: usize,
     sidebar_open: bool,
     settings_open: bool,
     editing: bool,
@@ -115,6 +127,9 @@ pub struct App {
     about_open: bool,
     find_open: bool,
     find_input: String,
+    find_case_sensitive: bool,
+    replace_open: bool,
+    replace_input: String,
     matches: Arc<Vec<TextMatch>>,
     search: Option<Arc<SearchIndex>>,
     current_match: Option<usize>,
@@ -191,8 +206,9 @@ impl App {
         let env_theme = std::env::var("SUDU_THEME")
             .ok()
             .and_then(|value| value.parse::<usize>().ok());
-        let theme_idx = env_theme.unwrap_or(restored.theme_idx) % 4;
+        let theme_idx = env_theme.unwrap_or(restored.theme_idx) % theme::COUNT;
         let font_scale = restored.font_scale.clamp(0.8, 1.6);
+        let width_mode = restored.width_mode.min(2);
         let sidebar_open = restored.sidebar_open;
         let window_size = Size::new(
             restored.window_size[0].clamp(720.0, 3840.0),
@@ -215,6 +231,7 @@ impl App {
             session: restored,
             theme_idx,
             font_scale,
+            width_mode,
             sidebar_open,
             settings_open: false,
             editing: false,
@@ -223,6 +240,9 @@ impl App {
             about_open: false,
             find_open: false,
             find_input: String::new(),
+            find_case_sensitive: false,
+            replace_open: false,
+            replace_input: String::new(),
             matches: Arc::new(Vec::new()),
             search: None,
             current_match: None,
@@ -300,16 +320,21 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::NextTheme => {
-                self.theme_idx = (self.theme_idx + 1) % 4;
+                self.theme_idx = (self.theme_idx + 1) % theme::COUNT;
                 self.persist_session();
                 self.measure()
             }
             Message::SetTheme(index) => {
-                if index < 4 {
+                if index < theme::COUNT {
                     self.theme_idx = index;
                 }
                 self.persist_session();
                 self.measure()
+            }
+            Message::SetWidthMode(mode) => {
+                self.width_mode = mode.min(2);
+                self.persist_session();
+                self.after_metrics_change()
             }
             Message::FontInc => {
                 self.font_scale = (self.font_scale + 0.05).min(1.6);
@@ -334,17 +359,12 @@ impl App {
                 self.quick = None;
                 Task::none()
             }
-            Message::ToggleEdit => {
-                if self.editing {
-                    if self.editor.dirty {
-                        self.save_doc(true)
-                    } else {
-                        self.editing = false;
-                        self.notice = None;
-                        Task::none()
-                    }
+            Message::ToggleEdit => self.toggle_edit_mode(),
+            Message::SetEditing(want) => {
+                if want == self.editing {
+                    Task::none()
                 } else {
-                    self.begin_edit()
+                    self.toggle_edit_mode()
                 }
             }
             Message::Save => self.save_doc(false),
@@ -371,8 +391,27 @@ impl App {
                 }
                 focus
             }
+            Message::OpenReplace => {
+                self.find_open = true;
+                self.settings_open = false;
+                if self.editing {
+                    self.replace_open = true;
+                }
+                let focus_target = if self.editing && !self.find_input.is_empty() {
+                    replace_input_id()
+                } else {
+                    find_input_id()
+                };
+                let focus = operation::focus(focus_target);
+                if !self.find_input.is_empty() {
+                    self.recompute_matches();
+                    return Task::batch([focus, self.jump_current_match()]);
+                }
+                focus
+            }
             Message::CloseFind => {
                 self.find_open = false;
+                self.replace_open = false;
                 self.matches = Arc::new(Vec::new());
                 self.search = None;
                 self.current_match = None;
@@ -383,6 +422,74 @@ impl App {
                 self.find_input = query;
                 self.recompute_matches();
                 self.jump_current_match()
+            }
+            Message::ToggleFindCase => {
+                self.find_case_sensitive = !self.find_case_sensitive;
+                if !self.find_input.is_empty() {
+                    self.recompute_matches();
+                    return self.jump_current_match();
+                }
+                Task::none()
+            }
+            Message::ToggleReplaceRow => {
+                if self.editing {
+                    self.replace_open = !self.replace_open;
+                    if self.replace_open {
+                        return operation::focus(replace_input_id());
+                    }
+                }
+                Task::none()
+            }
+            Message::ReplaceInput(text) => {
+                self.replace_input = text;
+                Task::none()
+            }
+            Message::ReplaceCurrent => {
+                if !self.editing || self.matches.is_empty() {
+                    return Task::none();
+                }
+                let idx = self.current_match.unwrap_or(0);
+                let Some(found) = self.matches.get(idx).cloned() else {
+                    return Task::none();
+                };
+                let changed = {
+                    let doc_mut = Arc::make_mut(&mut self.doc);
+                    self.editor
+                        .replace_match(doc_mut, &found, &self.replace_input)
+                };
+                if !changed {
+                    return Task::none();
+                }
+                self.edited_block = Some(found.block);
+                self.materialize_hint = None;
+                self.doc_rev += 1;
+                self.offsets.clear();
+                self.recompute_matches();
+                if !self.matches.is_empty() {
+                    self.current_match = Some(idx.min(self.matches.len() - 1));
+                    return self.jump_current_match();
+                }
+                Task::none()
+            }
+            Message::ReplaceAll => {
+                if !self.editing || self.matches.is_empty() {
+                    return Task::none();
+                }
+                let count = {
+                    let doc_mut = Arc::make_mut(&mut self.doc);
+                    self.editor
+                        .replace_all(doc_mut, &self.matches, &self.replace_input)
+                };
+                if count == 0 {
+                    return Task::none();
+                }
+                self.edited_block = None;
+                self.materialize_hint = None;
+                self.doc_rev += 1;
+                self.offsets.clear();
+                self.recompute_matches();
+                self.notice = Some(format!("已替换 {count} 处"));
+                Task::none()
             }
             Message::FindNext => {
                 if self.matches.is_empty() {
@@ -660,6 +767,7 @@ impl App {
                     self.settings_open = false;
                 } else if self.find_open {
                     self.find_open = false;
+                    self.replace_open = false;
                     self.matches = Arc::new(Vec::new());
                     self.search = None;
                     self.current_match = None;
@@ -905,6 +1013,7 @@ impl App {
         }
         self.session.theme_idx = self.theme_idx;
         self.session.font_scale = self.font_scale;
+        self.session.width_mode = self.width_mode;
         self.session.sidebar_open = self.sidebar_open;
         self.session.window_size = [self.window_size.width, self.window_size.height];
         if !self.maximized {
@@ -928,6 +1037,21 @@ impl App {
             false
         } else {
             true
+        }
+    }
+
+    fn toggle_edit_mode(&mut self) -> Task<Message> {
+        if self.editing {
+            if self.editor.dirty {
+                self.save_doc(true)
+            } else {
+                self.editing = false;
+                self.replace_open = false;
+                self.notice = None;
+                Task::none()
+            }
+        } else {
+            self.begin_edit()
         }
     }
 
@@ -1032,7 +1156,18 @@ impl App {
 
     fn recompute_matches(&mut self) {
         let span = crate::prof::span();
-        self.matches = Arc::new(doc::find_matches(&self.doc, &self.find_input));
+        let mut found = doc::find_matches(&self.doc, &self.find_input);
+        if self.find_case_sensitive && !self.find_input.is_empty() {
+            let needle = self.find_input.as_str();
+            found.retain(|m| {
+                self.doc
+                    .blocks
+                    .get(m.block)
+                    .and_then(|b| b.plain.get(m.start..m.end))
+                    .is_some_and(|slice| slice == needle)
+            });
+        }
+        self.matches = Arc::new(found);
         self.search = if self.matches.is_empty() {
             None
         } else {
@@ -1236,11 +1371,7 @@ impl App {
         let root: Element<'_, Message> = container(stack(layers))
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(pal.bg.into()),
-                text_color: Some(pal.text),
-                ..Default::default()
-            })
+            .style(move |_| styles::surface_canvas(pal))
             .into();
         if crate::prof::edit_pending() {
             crate::prof::report("edit.view", &view_span, "app.view");
@@ -1250,92 +1381,159 @@ impl App {
 
     fn header(&self, _t: &Theme, pal: Palette) -> Element<'_, Message> {
         let sidebar = icon_button(
-            icon_sidebar(),
+            icons::sidebar(),
+            16.0,
             self.sidebar_open,
             pal,
             Message::ToggleSidebar,
         );
+        let mut title_items: Vec<Element<'_, Message>> = vec![
+            text(self.source_name())
+                .size(12)
+                .color(pal.text_secondary)
+                .wrapping(Wrapping::None)
+                .into(),
+        ];
+        if self.editor.dirty {
+            title_items.push(
+                container(Space::new().width(6.0).height(6.0))
+                    .style(move |_| container::Style {
+                        background: Some(pal.warning.into()),
+                        border: iced::border::rounded(RADIUS_PILL),
+                        ..Default::default()
+                    })
+                    .into(),
+            );
+        }
         let title = mouse_area(
             container(
-                text(self.title())
-                    .size(12)
-                    .color(pal.muted),
+                Row::with_children(title_items)
+                    .spacing(7)
+                    .align_y(Alignment::Center),
             )
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Vertical::Center)
+            .clip(true)
             .padding(Padding {
                 top: 0.0,
                 right: 10.0,
                 bottom: 0.0,
-                left: 10.0,
+                left: 6.0,
             }),
         )
         .on_press(Message::DragWindow)
         .on_double_click(Message::ToggleMaximize);
+
         let save_btn: Element<'_, Message> = if self.editing || self.editor.dirty {
-            icon_button(icon_save(), self.editor.dirty, pal, Message::Save).into()
+            icon_button(icons::save(), 15.0, self.editor.dirty, pal, Message::Save).into()
         } else {
             Space::new().width(Length::Fixed(0.0)).into()
         };
-        let edit = icon_button(icon_edit(), self.editing, pal, Message::ToggleEdit);
-        let search = icon_button(icon_search(), self.find_open, pal, Message::OpenFind);
+
+        let mode_pill = container(
+            row![
+                mode_pill_segment("阅读", icons::book(), !self.editing, pal, Message::SetEditing(false)),
+                mode_pill_segment("编辑", icons::edit(), self.editing, pal, Message::SetEditing(true)),
+            ]
+            .spacing(2)
+            .align_y(Alignment::Center),
+        )
+        .padding(2.0)
+        .style(move |_| styles::surface_pill_group(pal));
+
+        let search = icon_button(
+            icons::search(),
+            15.5,
+            self.find_open,
+            pal,
+            Message::OpenFind,
+        );
         let settings = icon_button(
-            icon_settings(),
+            icons::settings(),
+            15.5,
             self.settings_open,
             pal,
             Message::ToggleSettings,
         );
-        let min = window_icon_button(icon_minimize(), false, pal, Message::Minimize);
+        let sep = container(Space::new().width(1.0).height(16.0)).style(move |_| container::Style {
+            background: Some(pal.border_subtle.into()),
+            ..Default::default()
+        });
+        let min = window_icon_button(icons::minimize(), false, pal, Message::Minimize);
         let max_icon = if self.maximized {
-            icon_restore()
+            icons::restore()
         } else {
-            icon_maximize()
+            icons::maximize()
         };
         let max = window_icon_button(max_icon, false, pal, Message::ToggleMaximize);
-        let close = window_icon_button(icon_close(), true, pal, Message::CloseWindow);
+        let close = window_icon_button(icons::close(), true, pal, Message::CloseWindow);
         column![
             container(
-                row![sidebar, title, save_btn, edit, search, settings, min, max, close]
-                    .height(Length::Fill)
-                    .align_y(Alignment::Center)
+                row![
+                    Space::new().width(6.0),
+                    sidebar,
+                    title,
+                    save_btn,
+                    Space::new().width(4.0),
+                    mode_pill,
+                    Space::new().width(4.0),
+                    search,
+                    settings,
+                    Space::new().width(4.0),
+                    sep,
+                    Space::new().width(2.0),
+                    min,
+                    max,
+                    close,
+                ]
+                .spacing(2)
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
             )
             .height(Length::Fixed(HEADER_HEIGHT))
             .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(pal.panel.into()),
-                text_color: Some(pal.text),
-                ..Default::default()
-            }),
-            hline(pal.border, 1.0)
+            .style(move |_| styles::surface_sidebar(pal)),
+            hline(pal.border_subtle, 1.0)
         ]
         .into()
     }
 
     fn edit_toolbar(&self, pal: Palette) -> Element<'_, Message> {
         let mut items: Vec<Element<'_, Message>> = vec![
-            flat_button("B", false, pal)
-                .on_press(Message::Doc(DocAction::ToggleFormat(FormatKind::Bold)))
-                .into(),
-            flat_button("I", false, pal)
-                .on_press(Message::Doc(DocAction::ToggleFormat(FormatKind::Italic)))
-                .into(),
-            flat_button("</>", false, pal)
-                .on_press(Message::Doc(DocAction::ToggleFormat(FormatKind::Code)))
-                .into(),
-            flat_button("S", false, pal)
-                .on_press(Message::Doc(DocAction::ToggleFormat(FormatKind::Strike)))
-                .into(),
-            vline(pal.border, 1.0),
-            flat_button("撤销", false, pal)
-                .on_press(Message::Doc(DocAction::Undo))
-                .into(),
-            flat_button("重做", false, pal)
-                .on_press(Message::Doc(DocAction::Redo))
-                .into(),
-            flat_button("+表格", false, pal)
-                .on_press(Message::Doc(DocAction::InsertTable))
-                .into(),
+            toolbar_icon_btn(
+                icons::bold(),
+                false,
+                pal,
+                Message::Doc(DocAction::ToggleFormat(FormatKind::Bold)),
+            ),
+            toolbar_icon_btn(
+                icons::italic(),
+                false,
+                pal,
+                Message::Doc(DocAction::ToggleFormat(FormatKind::Italic)),
+            ),
+            toolbar_icon_btn(
+                icons::code(),
+                false,
+                pal,
+                Message::Doc(DocAction::ToggleFormat(FormatKind::Code)),
+            ),
+            toolbar_icon_btn(
+                icons::strike(),
+                false,
+                pal,
+                Message::Doc(DocAction::ToggleFormat(FormatKind::Strike)),
+            ),
+            toolbar_sep(pal),
+            toolbar_icon_btn(icons::undo(), false, pal, Message::Doc(DocAction::Undo)),
+            toolbar_icon_btn(icons::redo(), false, pal, Message::Doc(DocAction::Redo)),
+            toolbar_icon_btn(
+                icons::table(),
+                false,
+                pal,
+                Message::Doc(DocAction::InsertTable),
+            ),
         ];
 
         if let Some(block) = self.doc.blocks.get(self.editor.caret.block) {
@@ -1345,8 +1543,8 @@ impl App {
                     .map(|c| format!("表 R{}·C{}", c.row + 1, c.col + 1))
                     .unwrap_or_else(|| String::from("表格"));
                 items.extend([
-                    vline(pal.border, 1.0),
-                    text(cell_info).size(11).color(pal.muted).into(),
+                    toolbar_sep(pal),
+                    text(cell_info).size(11).color(pal.text_muted).into(),
                     flat_button("+行", false, pal)
                         .on_press(Message::Doc(DocAction::TableOp(TableOp::InsertRowBelow)))
                         .into(),
@@ -1362,43 +1560,48 @@ impl App {
                     flat_button("-列", false, pal)
                         .on_press(Message::Doc(DocAction::TableOp(TableOp::DeleteCol)))
                         .into(),
-                    flat_button("左", cur_cell.is_some_and(|c| c.align == CellAlign::Left), pal)
-                        .on_press(Message::Doc(DocAction::TableOp(TableOp::Align(CellAlign::Left))))
-                        .into(),
-                    flat_button("中", cur_cell.is_some_and(|c| c.align == CellAlign::Center), pal)
-                        .on_press(Message::Doc(DocAction::TableOp(TableOp::Align(CellAlign::Center))))
-                        .into(),
-                    flat_button("右", cur_cell.is_some_and(|c| c.align == CellAlign::Right), pal)
-                        .on_press(Message::Doc(DocAction::TableOp(TableOp::Align(CellAlign::Right))))
-                        .into(),
+                    toolbar_icon_btn(
+                        icons::align_left(),
+                        cur_cell.is_some_and(|c| c.align == CellAlign::Left),
+                        pal,
+                        Message::Doc(DocAction::TableOp(TableOp::Align(CellAlign::Left))),
+                    ),
+                    toolbar_icon_btn(
+                        icons::align_center(),
+                        cur_cell.is_some_and(|c| c.align == CellAlign::Center),
+                        pal,
+                        Message::Doc(DocAction::TableOp(TableOp::Align(CellAlign::Center))),
+                    ),
+                    toolbar_icon_btn(
+                        icons::align_right(),
+                        cur_cell.is_some_and(|c| c.align == CellAlign::Right),
+                        pal,
+                        Message::Doc(DocAction::TableOp(TableOp::Align(CellAlign::Right))),
+                    ),
                 ]);
             }
         }
 
         items.push(Space::new().width(Length::Fill).into());
         items.push(
-            text("直接点击排版文字即可编辑 · Tab 跳格 · Ctrl+S 保存")
+            text("点击正文编辑 · Tab 跳格 · Ctrl+S 保存")
                 .size(11)
-                .color(pal.muted)
+                .color(pal.text_muted)
                 .into(),
         );
 
         column![
             container(
                 Row::with_children(items)
-                    .spacing(4)
+                    .spacing(3)
                     .align_y(Alignment::Center)
                     .height(Length::Fill)
             )
             .height(Length::Fixed(32.0))
             .width(Length::Fill)
             .padding(Padding::from([0.0, 12.0]))
-            .style(move |_| container::Style {
-                background: Some(pal.panel.into()),
-                text_color: Some(pal.text),
-                ..Default::default()
-            }),
-            hline(pal.border, 1.0)
+            .style(move |_| styles::surface_sidebar(pal)),
+            hline(pal.border_subtle, 1.0)
         ]
         .into()
     }
@@ -1407,79 +1610,97 @@ impl App {
         if !self.sidebar_open {
             return Space::new().into();
         }
-        let mut list = Column::new().spacing(1).width(Length::Fill);
+        let mut list = Column::new().spacing(2).width(Length::Fill);
         if self.doc.headings.is_empty() {
             list = list.push(
-                container(text("本文没有标题").size(12).color(pal.muted))
-                    .padding(Padding::from([12.0, 12.0])),
+                container(text("本文没有标题").size(12).color(pal.text_muted))
+                    .padding(Padding::from([14.0, 14.0])),
             );
         }
         for (index, heading) in self.doc.headings.iter().enumerate() {
             let selected = self.current_heading == Some(index);
-            let indent = 10.0 + (heading.level.saturating_sub(1) as f32) * 14.0;
-            let label = text(heading.text.clone())
-                .size(13)
-                .wrapping(Wrapping::Word)
-                .color(if selected { pal.accent } else { pal.text });
-            let item = button(container(label).width(Length::Fill).padding(Padding {
-                top: 5.0,
-                right: 10.0,
-                bottom: 5.0,
-                left: indent,
-            }))
-            .width(Length::Fill)
-            .on_press(Message::Jump(heading.block))
-            .style(move |_, status| {
-                let hovered = matches!(status, button::Status::Hovered);
-                button::Style {
-                    background: if selected {
-                        Some(pal.selection.into())
-                    } else if hovered {
-                        Some(pal.code_bg.into())
-                    } else {
-                        None
-                    },
-                    text_color: if selected { pal.accent } else { pal.text },
-                    border: Border::default(),
-                    shadow: Shadow::default(),
+            let level_indent = (heading.level.saturating_sub(1) as f32) * 12.0;
+            let avail_px = (SIDEBAR_WIDTH - 1.0 - 16.0 - 18.0 - 9.0 - level_indent).max(60.0);
+            let display_text = truncate_single_line(&heading.text, avail_px, 12.5);
+            let text_color = if selected {
+                pal.accent
+            } else if heading.level == 1 {
+                pal.text_primary
+            } else {
+                pal.text_secondary
+            };
+            let bar_color = if selected {
+                pal.accent
+            } else {
+                Color::TRANSPARENT
+            };
+            let indicator = container(Space::new().width(3.0).height(14.0)).style(move |_| {
+                container::Style {
+                    background: Some(bar_color.into()),
+                    border: iced::border::rounded(1.5),
                     ..Default::default()
                 }
             });
-            list = list.push(item);
+            let label = container(
+                text(display_text)
+                    .size(12.5)
+                    .wrapping(Wrapping::None)
+                    .color(text_color),
+            )
+            .width(Length::Fill)
+            .clip(true);
+            let row_content = row![
+                indicator,
+                Space::new().width(6.0 + level_indent),
+                label,
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+            let item = button(row_content)
+                .width(Length::Fill)
+                .padding(Padding {
+                    top: 5.5,
+                    right: 10.0,
+                    bottom: 5.5,
+                    left: 6.0,
+                })
+                .on_press(Message::Jump(heading.block))
+                .style(move |_, status| styles::sidebar_item_style(pal, selected, status));
+            list = list.push(container(item).padding(Padding::from([0.0, 8.0])));
         }
         let header = row![
-            text("大纲").size(12).color(pal.muted),
+            text("大纲").size(12).color(pal.text_secondary),
             Space::new().width(Length::Fill),
             text(format!("{}", self.doc.headings.len()))
                 .size(11)
-                .color(pal.muted)
+                .color(pal.text_muted)
         ]
-        .padding(Padding::from([10.0, 12.0]))
+        .padding(Padding::from([10.0, 14.0]))
         .align_y(Alignment::Center);
         let body = container(list).padding(Padding {
-            top: 0.0,
+            top: 6.0,
             right: 0.0,
             bottom: 16.0,
             left: 0.0,
         });
         let panel = container(column![
             header,
-            hline(pal.border, 1.0),
-            scrollable(body).height(Length::Fill)
+            hline(pal.border_subtle, 1.0),
+            scrollable(body)
+                .height(Length::Fill)
+                .direction(scrollable::Direction::Vertical(styles::thin_scrollbar()))
+                .style(move |_, status| styles::scrollable_style(pal, pal.bg_sidebar, status))
         ])
         .width(Length::Fixed(SIDEBAR_WIDTH - 1.0))
         .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(pal.panel.into()),
-            ..Default::default()
-        });
-        row![panel, vline(pal.border, 1.0)]
+        .style(move |_| styles::surface_sidebar(pal));
+        row![panel, vline(pal.border_subtle, 1.0)]
             .height(Length::Fill)
             .into()
     }
 
     fn content(&self, t: &Theme, pal: Palette) -> Element<'_, Message> {
-        let width = self.content_width(t.width);
+        let width = self.content_width(effective_max_width(self.width_mode, t.width));
         let search = if self.find_open {
             self.search.clone()
         } else {
@@ -1524,7 +1745,9 @@ impl App {
             scrollable(centered)
                 .id(offsets::body_id())
                 .on_scroll(Message::Scroll)
-                .height(Length::Fill),
+                .height(Length::Fill)
+                .direction(scrollable::Direction::Vertical(styles::thin_scrollbar()))
+                .style(move |_, status| styles::scrollable_style(pal, pal.bg_canvas, status)),
             t.size * self.font_scale * t.line,
             self.shift_held,
         );
@@ -1538,48 +1761,131 @@ impl App {
     }
 
     fn find_bar(&self, _t: &Theme, pal: Palette) -> Element<'_, Message> {
-        let count = if self.find_input.is_empty() {
-            String::from("输入关键词")
-        } else if self.matches.is_empty() {
-            String::from("0 / 0")
-        } else {
+        let has_hits = !self.find_input.is_empty() && !self.matches.is_empty();
+        let count = if has_hits {
             format!(
                 "{} / {}",
                 self.current_match.map(|index| index + 1).unwrap_or(0),
                 self.matches.len()
             )
+        } else {
+            String::from("0 / 0")
         };
-        let input = text_input("在本文中查找", &self.find_input)
-            .id(find_input_id())
-            .on_input(Message::FindInput)
-            .on_submit(Message::FindNext)
-            .size(13)
-            .padding(Padding::from([6.0, 8.0]))
-            .width(Length::Fixed(200.0))
-            .style(move |_, _| text_input_style(pal));
-        let bar = container(
+        let search_input = container(
             row![
-                input,
-                text(count).size(11).color(pal.muted),
-                flat_button("↑", false, pal).on_press(Message::FindPrev),
-                flat_button("↓", false, pal).on_press(Message::FindNext),
-                flat_button("✕", false, pal).on_press(Message::CloseFind),
+                svg_icon(icons::search(), 14.0, pal.text_muted),
+                text_input("查找…", &self.find_input)
+                    .id(find_input_id())
+                    .on_input(Message::FindInput)
+                    .on_submit(Message::FindNext)
+                    .size(12.5)
+                    .padding(Padding::from([4.0, 2.0]))
+                    .width(Length::Fill)
+                    .style(move |_, _| styles::transparent_input(pal)),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .padding(Padding::from([8.0, 10.0]))
-        .width(Length::Fixed(380.0))
-        .style(move |_| container::Style {
-            background: Some(pal.panel.into()),
-            border: Border {
-                color: pal.border,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            shadow: Shadow::default(),
-            ..Default::default()
-        });
+        .width(Length::Fixed(186.0))
+        .padding(Padding::from([2.0, 8.0]))
+        .style(move |_| styles::surface_input_box(pal));
+
+        let case_btn = button(
+            container(svg_icon(
+                icons::match_case(),
+                15.0,
+                if self.find_case_sensitive {
+                    pal.accent
+                } else {
+                    pal.text_secondary
+                },
+            ))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+        )
+        .width(Length::Fixed(26.0))
+        .height(Length::Fixed(26.0))
+        .padding(0.0)
+        .on_press(Message::ToggleFindCase)
+        .style(move |_, status| styles::square_toggle_style(pal, self.find_case_sensitive, status));
+
+        let (badge_bg, badge_fg) = if has_hits {
+            (pal.badge_bg, pal.badge_text)
+        } else {
+            (pal.bg_code, pal.text_muted)
+        };
+        let count_pill = container(text(count).size(11).color(badge_fg))
+            .padding(Padding::from([3.0, 8.0]))
+            .style(move |_| styles::surface_badge(badge_bg, badge_fg));
+
+        let mut top_row = vec![
+            search_input.into(),
+            case_btn.into(),
+            count_pill.into(),
+            compact_icon_btn(icons::chevron_up(), 14.0, false, pal, Message::FindPrev),
+            compact_icon_btn(icons::chevron_down(), 14.0, false, pal, Message::FindNext),
+        ];
+        if self.editing {
+            top_row.push(compact_icon_btn(
+                icons::replace(),
+                13.5,
+                self.replace_open,
+                pal,
+                Message::ToggleReplaceRow,
+            ));
+        }
+        top_row.push(compact_icon_btn(
+            icons::close(),
+            13.5,
+            false,
+            pal,
+            Message::CloseFind,
+        ));
+
+        let mut card_rows: Vec<Element<'_, Message>> = vec![
+            Row::with_children(top_row)
+                .spacing(5)
+                .align_y(Alignment::Center)
+                .into(),
+        ];
+
+        if self.editing && self.replace_open {
+            let replace_input = container(
+                row![
+                    svg_icon(icons::replace(), 13.0, pal.text_muted),
+                    text_input("替换为…", &self.replace_input)
+                        .id(replace_input_id())
+                        .on_input(Message::ReplaceInput)
+                        .on_submit(Message::ReplaceCurrent)
+                        .size(12.5)
+                        .padding(Padding::from([4.0, 2.0]))
+                        .width(Length::Fill)
+                        .style(move |_, _| styles::transparent_input(pal)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fixed(186.0))
+            .padding(Padding::from([2.0, 8.0]))
+            .style(move |_| styles::surface_input_box(pal));
+            card_rows.push(
+                row![
+                    replace_input,
+                    flat_button("替换", false, pal).on_press(Message::ReplaceCurrent),
+                    flat_button("全部", false, pal).on_press(Message::ReplaceAll),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+
+        let bar = mouse_area(
+            container(Column::with_children(card_rows).spacing(7))
+                .padding(Padding::from([8.0, 10.0]))
+                .style(move |_| styles::surface_popover(pal)),
+        )
+        .on_press(Message::Noop);
         container(bar)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -1587,7 +1893,7 @@ impl App {
             .align_y(Vertical::Top)
             .padding(Padding {
                 top: 12.0,
-                right: 16.0,
+                right: 18.0,
                 bottom: 0.0,
                 left: 0.0,
             })
@@ -1620,79 +1926,143 @@ impl App {
         .into()
     }
 
-    fn settings_menu(&self, _t: &Theme, pal: Palette) -> Element<'_, Message> {
-        let mut menu = Column::new().spacing(1).width(Length::Fill);
-        menu = menu.push(section_label("主题", pal));
-        for (index, theme) in theme::all().iter().enumerate() {
-            let selected = index == self.theme_idx;
-            let label = text(format!(
-                "{}{}",
-                if selected { "● " } else { "   " },
-                theme.name
-            ))
-            .size(13)
-            .color(if selected { pal.accent } else { pal.text });
-            menu = menu.push(
-                button(label)
-                    .width(Length::Fill)
-                    .padding(Padding::from([6.0, 8.0]))
-                    .on_press(Message::SetTheme(index))
-                    .style(move |_, status| menu_button_style(status, pal)),
+    fn settings_menu(&self, t: &Theme, pal: Palette) -> Element<'_, Message> {
+        let all = theme::all();
+        let mut swatch_row = Row::new().spacing(8).align_y(Alignment::Center);
+        for &idx in &UI_THEME_ORDER {
+            let item_theme = &all[idx];
+            let selected = idx == self.theme_idx;
+            let swatch_fill = item_theme.pal.swatch;
+            let swatch_edge = if item_theme.dark {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.22)
+            } else {
+                Color::from_rgba(0.0, 0.0, 0.0, 0.14)
+            };
+            let dot = container(Space::new().width(24.0).height(24.0)).style(move |_| {
+                container::Style {
+                    background: Some(swatch_fill.into()),
+                    border: Border {
+                        color: swatch_edge,
+                        width: 1.0,
+                        radius: RADIUS_PILL.into(),
+                    },
+                    ..Default::default()
+                }
+            });
+            let ring = button(container(dot).center_x(Length::Fill).center_y(Length::Fill))
+                .width(Length::Fixed(34.0))
+                .height(Length::Fixed(34.0))
+                .padding(3.0)
+                .on_press(Message::SetTheme(idx))
+                .style(move |_, status| styles::swatch_ring_style(pal, selected, status));
+            let label = text(item_theme.name)
+                .size(10.5)
+                .color(if selected { pal.accent } else { pal.text_muted });
+            swatch_row = swatch_row.push(
+                column![ring, label]
+                    .spacing(4)
+                    .align_x(Alignment::Center),
             );
         }
-        menu = menu.push(hline(pal.border, 1.0));
-        menu = menu.push(menu_row(
-            "大纲侧栏",
-            "Ctrl+B",
-            Some(self.sidebar_open),
-            Message::ToggleSidebar,
-            pal,
-        ));
-        menu = menu.push(menu_row(
-            "所见即所得编辑",
-            "Ctrl+E",
-            Some(self.editing),
-            Message::ToggleEdit,
-            pal,
-        ));
-        menu = menu.push(menu_row(
-            "在本文中查找",
-            "Ctrl+F",
-            Some(self.find_open),
-            Message::OpenFind,
-            pal,
-        ));
-        menu = menu.push(menu_row(
-            "打开文件…",
-            "Ctrl+O",
-            None,
-            Message::OpenFile,
-            pal,
-        ));
-        menu = menu.push(menu_row(
-            "打开文件夹…",
-            "Ctrl+Shift+O",
-            None,
-            Message::OpenFolder,
-            pal,
-        ));
-        menu = menu.push(menu_row("放大字号", "Ctrl+=", None, Message::FontInc, pal));
-        menu = menu.push(menu_row("缩小字号", "Ctrl+-", None, Message::FontDec, pal));
-        menu = menu.push(menu_row("重读文件", "Ctrl+R", None, Message::Reload, pal));
-        menu = menu.push(hline(pal.border, 1.0));
-        menu = menu.push(menu_row("关于素读", "", None, Message::ToggleAbout, pal));
-        container(menu.padding(Padding::from([6.0, 6.0])))
-            .width(Length::Fixed(250.0))
-            .style(move |_| container::Style {
-                background: Some(pal.panel.into()),
-                border: Border {
-                    color: pal.border,
-                    width: 1.0,
-                    radius: 10.0.into(),
-                },
-                shadow: Shadow::default(),
-                ..Default::default()
-            })
+
+        let font_px = format!("{:.0}px", t.size * self.font_scale);
+        let stepper = container(
+            row![
+                stepper_icon_btn(icons::minus(), pal, Message::FontDec),
+                container(text(font_px).size(12).color(pal.text_primary))
+                    .width(Length::Fixed(42.0))
+                    .center_x(Length::Fixed(42.0)),
+                stepper_icon_btn(icons::plus(), pal, Message::FontInc),
+            ]
+            .spacing(2)
+            .align_y(Alignment::Center),
+        )
+        .padding(2.0)
+        .style(move |_| styles::surface_segment_group(pal));
+
+        let font_row = row![
+            text("字号").size(12.5).color(pal.text_primary),
+            Space::new().width(Length::Fill),
+            stepper,
+        ]
+        .padding(Padding::from([4.0, 6.0]))
+        .align_y(Alignment::Center);
+
+        let width_seg = container(
+            row![
+                width_segment("窄", 0, self.width_mode == 0, pal),
+                width_segment("适中", 1, self.width_mode == 1, pal),
+                width_segment("宽", 2, self.width_mode == 2, pal),
+            ]
+            .spacing(2)
+            .align_y(Alignment::Center),
+        )
+        .padding(2.0)
+        .style(move |_| styles::surface_segment_group(pal));
+
+        let width_row = row![
+            text("版心").size(12.5).color(pal.text_primary),
+            Space::new().width(Length::Fill),
+            width_seg,
+        ]
+        .padding(Padding::from([4.0, 6.0]))
+        .align_y(Alignment::Center);
+
+        let menu = column![
+            section_label("主题", pal),
+            container(swatch_row)
+                .width(Length::Fill)
+                .padding(Padding::from([4.0, 6.0]))
+                .center_x(Length::Fill),
+            Space::new().height(4.0),
+            hline(pal.border_subtle, 1.0),
+            Space::new().height(4.0),
+            font_row,
+            width_row,
+            Space::new().height(4.0),
+            hline(pal.border_subtle, 1.0),
+            Space::new().height(2.0),
+            menu_row(
+                "大纲侧栏",
+                "Ctrl+B",
+                Some(self.sidebar_open),
+                Message::ToggleSidebar,
+                pal,
+            ),
+            menu_row(
+                "所见即所得编辑",
+                "Ctrl+E",
+                Some(self.editing),
+                Message::ToggleEdit,
+                pal,
+            ),
+            menu_row(
+                "在本文中查找",
+                "Ctrl+F",
+                Some(self.find_open),
+                Message::OpenFind,
+                pal,
+            ),
+            menu_row("打开文件…", "Ctrl+O", None, Message::OpenFile, pal),
+            menu_row(
+                "打开文件夹…",
+                "Ctrl+Shift+O",
+                None,
+                Message::OpenFolder,
+                pal,
+            ),
+            menu_row("重读文件", "Ctrl+R", None, Message::Reload, pal),
+            Space::new().height(2.0),
+            hline(pal.border_subtle, 1.0),
+            Space::new().height(2.0),
+            menu_row("关于素读", "", None, Message::ToggleAbout, pal),
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+
+        container(menu.padding(Padding::from([8.0, 10.0])))
+            .width(Length::Fixed(268.0))
+            .style(move |_| styles::surface_popover(pal))
             .into()
     }
 
@@ -1703,39 +2073,33 @@ impl App {
                 .height(Length::Fill),
         )
         .on_press(Message::CloseAbout);
-        let card = container(
-            column![
-                text("素读").size(24).font(t.body).color(pal.text),
-                text("轻量中文 Markdown 阅读与所见即所得编辑器")
-                    .size(13)
-                    .color(pal.muted),
-                hline(pal.border, 1.0),
-                text("阅读：PageUp/PageDown 翻页 · 拖选跨段跨表复制 · Ctrl+F 查找")
-                    .size(11)
-                    .color(pal.muted),
-                text("编辑：Ctrl+E 进入所见即所得 · Tab 跳表单元格 · Alt+方向键 增删行列")
-                    .size(11)
-                    .color(pal.muted),
-                text("格式：Ctrl+Shift+B/I/K/X 粗斜码删 · Ctrl+Z/Y 撤销重做 · Ctrl+S 保存")
-                    .size(11)
-                    .color(pal.muted),
-                flat_button("关闭", false, pal).on_press(Message::CloseAbout),
-            ]
-            .spacing(10)
-            .padding(Padding::from([20.0, 22.0]))
-            .align_x(Alignment::Center),
+        let card = mouse_area(
+            container(
+                column![
+                    text("素读").size(24).font(t.body).color(pal.text_primary),
+                    text("轻量中文 Markdown 阅读与所见即所得编辑器")
+                        .size(13)
+                        .color(pal.text_secondary),
+                    hline(pal.border_subtle, 1.0),
+                    text("阅读：PageUp/PageDown 翻页 · 拖选跨段跨表复制 · Ctrl+F 查找")
+                        .size(11)
+                        .color(pal.text_muted),
+                    text("编辑：Ctrl+E 进入所见即所得 · Tab 跳表单元格 · Alt+方向键 增删行列")
+                        .size(11)
+                        .color(pal.text_muted),
+                    text("格式：Ctrl+Shift+B/I/K/X 粗斜码删 · Ctrl+Z/Y 撤销重做 · Ctrl+S 保存")
+                        .size(11)
+                        .color(pal.text_muted),
+                    flat_button("关闭", false, pal).on_press(Message::CloseAbout),
+                ]
+                .spacing(10)
+                .padding(Padding::from([20.0, 22.0]))
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fixed(420.0))
+            .style(move |_| styles::surface_popover(pal)),
         )
-        .width(Length::Fixed(420.0))
-        .style(move |_| container::Style {
-            background: Some(pal.panel.into()),
-            border: Border {
-                color: pal.border,
-                width: 1.0,
-                radius: 10.0.into(),
-            },
-            shadow: Shadow::default(),
-            ..Default::default()
-        });
+        .on_press(Message::Noop);
         stack(vec![
             scrim.into(),
             container(card)
@@ -1755,65 +2119,73 @@ impl App {
                 .height(Length::Fill),
         )
         .on_press(Message::QuickClose);
-        let input = text_input(
-            "搜索文件…",
-            &self
-                .quick
-                .as_ref()
-                .map(|q| q.query.clone())
-                .unwrap_or_default(),
+        let input = container(
+            row![
+                svg_icon(icons::folder(), 14.5, pal.text_muted),
+                text_input(
+                    "搜索文件…",
+                    &self
+                        .quick
+                        .as_ref()
+                        .map(|q| q.query.clone())
+                        .unwrap_or_default(),
+                )
+                .id(quick_input_id())
+                .on_input(Message::QuickInput)
+                .on_submit(Message::QuickOpenFirst)
+                .size(13)
+                .padding(Padding::from([6.0, 4.0]))
+                .width(Length::Fill)
+                .style(move |_, _| styles::transparent_input(pal)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         )
-        .id(quick_input_id())
-        .on_input(Message::QuickInput)
-        .on_submit(Message::QuickOpenFirst)
-        .size(13)
-        .padding(Padding::from([7.0, 9.0]))
+        .padding(Padding::from([2.0, 10.0]))
         .width(Length::Fill)
-        .style(move |_, _| text_input_style(pal));
-        let mut list = Column::new().spacing(1).width(Length::Fill);
+        .style(move |_| styles::surface_input_box(pal));
+
+        let mut list = Column::new().spacing(2).width(Length::Fill);
         for (path, relative) in self.quick_matches() {
             list = list.push(
-                button(text(relative).size(12).color(pal.text))
+                button(text(relative).size(12).color(pal.text_primary))
                     .width(Length::Fill)
                     .padding(Padding::from([6.0, 8.0]))
                     .on_press(Message::QuickOpen(path))
-                    .style(move |_, status| menu_button_style(status, pal)),
+                    .style(move |_, status| styles::menu_row_style(pal, status)),
             );
         }
         if self.quick_matches().is_empty() {
             list = list.push(
-                container(text("没有匹配的文件").size(12).color(pal.muted))
+                container(text("没有匹配的文件").size(12).color(pal.text_muted))
                     .padding(Padding::from([10.0, 8.0])),
             );
         }
-        let card = container(
-            column![
-                input,
-                hline(pal.border, 1.0),
-                scrollable(list).height(Length::Fixed(240.0)),
-                text(
-                    self.quick
-                        .as_ref()
-                        .map(|quick| format!("共 {} 个 Markdown 文件", quick.files.len()))
-                        .unwrap_or_default()
-                )
-                .size(11)
-                .color(pal.muted),
-            ]
-            .spacing(8)
-            .padding(Padding::from([14.0, 14.0])),
+        let card = mouse_area(
+            container(
+                column![
+                    input,
+                    hline(pal.border_subtle, 1.0),
+                    scrollable(list)
+                        .height(Length::Fixed(240.0))
+                        .direction(scrollable::Direction::Vertical(styles::thin_scrollbar()))
+                        .style(move |_, status| styles::scrollable_style(pal, pal.bg_surface, status)),
+                    text(
+                        self.quick
+                            .as_ref()
+                            .map(|quick| format!("共 {} 个 Markdown 文件", quick.files.len()))
+                            .unwrap_or_default()
+                    )
+                    .size(11)
+                    .color(pal.text_muted),
+                ]
+                .spacing(8)
+                .padding(Padding::from([14.0, 14.0])),
+            )
+            .width(Length::Fixed(560.0))
+            .style(move |_| styles::surface_popover(pal)),
         )
-        .width(Length::Fixed(560.0))
-        .style(move |_| container::Style {
-            background: Some(pal.panel.into()),
-            border: Border {
-                color: pal.border,
-                width: 1.0,
-                radius: 10.0.into(),
-            },
-            shadow: Shadow::default(),
-            ..Default::default()
-        });
+        .on_press(Message::Noop);
         stack(vec![
             scrim.into(),
             container(card)
@@ -1846,15 +2218,15 @@ impl App {
         let words = format!("{} 字", self.doc.words);
         let lines = format!("{} 行", self.doc.lines);
         column![
-            hline(pal.border, 1.0),
+            hline(pal.border_subtle, 1.0),
             container(
                 row![
-                    text(progress).size(11).color(pal.muted),
-                    text(words).size(11).color(pal.muted),
-                    text(lines).size(11).color(pal.muted),
+                    text(progress).size(11).color(pal.text_muted),
+                    text(words).size(11).color(pal.text_muted),
+                    text(lines).size(11).color(pal.text_muted),
                     Space::new().width(Length::Fill),
-                    text(notice).size(11).color(pal.muted),
-                    text(self.source_name()).size(11).color(pal.muted),
+                    text(notice).size(11).color(pal.text_muted),
+                    text(self.source_name()).size(11).color(pal.text_muted),
                 ]
                 .spacing(14)
                 .align_y(Alignment::Center)
@@ -1862,11 +2234,7 @@ impl App {
             .height(Length::Fixed(STATUS_HEIGHT))
             .width(Length::Fill)
             .padding(Padding::from([0.0, 14.0]))
-            .style(move |_| container::Style {
-                background: Some(pal.panel.into()),
-                text_color: Some(pal.muted),
-                ..Default::default()
-            })
+            .style(move |_| styles::surface_sidebar(pal))
         ]
         .into()
     }
@@ -2012,6 +2380,7 @@ fn key_event(
         iced::keyboard::Key::Character(c) if command => match c.to_ascii_lowercase().as_str() {
             "b" if !shift => Some(Message::ToggleSidebar),
             "f" => Some(Message::OpenFind),
+            "h" => Some(Message::OpenReplace),
             "e" => Some(Message::ToggleEdit),
             "s" => Some(Message::Save),
             "o" if shift => Some(Message::OpenFolder),
@@ -2031,8 +2400,43 @@ fn find_input_id() -> iced::widget::Id {
     iced::widget::Id::new("find-input")
 }
 
+fn replace_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("replace-input")
+}
+
 fn quick_input_id() -> iced::widget::Id {
     iced::widget::Id::new("quick-input")
+}
+
+fn effective_max_width(width_mode: usize, theme_width: f32) -> f32 {
+    match width_mode {
+        0 => 640.0,
+        2 => 920.0,
+        _ => theme_width,
+    }
+}
+
+fn truncate_single_line(input: &str, max_px: f32, font_size: f32) -> String {
+    let mut used = 0.0f32;
+    let limit = (max_px - font_size * 0.9).max(font_size);
+    for (idx, ch) in input.char_indices() {
+        let w = if ch.is_ascii() {
+            if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
+                font_size * 0.62
+            } else {
+                font_size * 0.52
+            }
+        } else {
+            font_size * 1.0
+        };
+        if used + w > limit {
+            let mut out = input[..idx].trim_end().to_string();
+            out.push('…');
+            return out;
+        }
+        used += w;
+    }
+    input.to_string()
 }
 
 fn scan_markdown(root: &Path) -> Vec<PathBuf> {
@@ -2082,78 +2486,36 @@ fn scan_markdown(root: &Path) -> Vec<PathBuf> {
 }
 
 fn flat_button(label: &str, active: bool, pal: Palette) -> Button<'static, Message> {
-    button(text(label.to_string()).size(12))
+    button(text(label.to_string()).size(11.5))
         .padding(Padding::from([4.0, 8.0]))
-        .style(move |_, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: if active {
-                    Some(pal.selection.into())
-                } else if hovered {
-                    Some(pal.code_bg.into())
-                } else {
-                    None
-                },
-                text_color: if active { pal.accent } else { pal.muted },
-                border: Border::default(),
-                shadow: Shadow::default(),
-                ..Default::default()
-            }
-        })
+        .style(move |_, status| styles::flat_btn_style(pal, active, status))
 }
 
-fn icon_search() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/search.svg")[..])
-}
-
-fn icon_settings() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/settings.svg")[..])
-}
-
-fn icon_sidebar() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/sidebar.svg")[..])
-}
-
-fn icon_edit() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/edit.svg")[..])
-}
-
-fn icon_save() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/save.svg")[..])
-}
-
-fn icon_minimize() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/minimize.svg")[..])
-}
-
-fn icon_maximize() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/maximize.svg")[..])
-}
-
-fn icon_restore() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/restore.svg")[..])
-}
-
-fn icon_close() -> svg::Handle {
-    svg::Handle::from_memory(&include_bytes!("../assets/icons/close.svg")[..])
+fn svg_icon(handle: svg::Handle, size: f32, color: Color) -> Element<'static, Message> {
+    svg(handle)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(move |_, _| svg::Style { color: Some(color) })
+        .into()
 }
 
 fn icon_button(
     handle: svg::Handle,
+    icon_size: f32,
     active: bool,
     pal: Palette,
     message: Message,
 ) -> Button<'static, Message> {
     let icon = svg(handle)
-        .width(Length::Fixed(17.0))
-        .height(Length::Fixed(17.0))
+        .width(Length::Fixed(icon_size))
+        .height(Length::Fixed(icon_size))
         .style(move |_, status| svg::Style {
             color: Some(if active {
                 pal.accent
             } else if matches!(status, svg::Status::Hovered) {
-                pal.accent
+                pal.text_primary
             } else {
-                pal.text
+                pal.text_secondary
             }),
         });
     let content = container(icon)
@@ -2162,26 +2524,155 @@ fn icon_button(
         .center_x(Length::Fill)
         .center_y(Length::Fill);
     button(content)
-        .width(Length::Fixed(34.0))
-        .height(Length::Fixed(HEADER_HEIGHT))
+        .width(Length::Fixed(30.0))
+        .height(Length::Fixed(28.0))
         .padding(Padding::from(0.0))
         .on_press(message)
-        .style(move |_, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: if active {
-                    Some(pal.selection.into())
-                } else if hovered {
-                    Some(pal.code_bg.into())
-                } else {
-                    None
-                },
-                text_color: pal.text,
-                border: Border::default(),
-                shadow: Shadow::default(),
-                ..Default::default()
-            }
-        })
+        .style(move |_, status| styles::icon_btn_style(pal, active, status))
+}
+
+fn compact_icon_btn(
+    handle: svg::Handle,
+    icon_size: f32,
+    active: bool,
+    pal: Palette,
+    message: Message,
+) -> Element<'static, Message> {
+    let icon = svg(handle)
+        .width(Length::Fixed(icon_size))
+        .height(Length::Fixed(icon_size))
+        .style(move |_, status| svg::Style {
+            color: Some(if active {
+                pal.accent
+            } else if matches!(status, svg::Status::Hovered) {
+                pal.text_primary
+            } else {
+                pal.text_secondary
+            }),
+        });
+    button(
+        container(icon)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .width(Length::Fixed(26.0))
+    .height(Length::Fixed(26.0))
+    .padding(0.0)
+    .on_press(message)
+    .style(move |_, status| styles::icon_btn_style(pal, active, status))
+    .into()
+}
+
+fn toolbar_icon_btn(
+    handle: svg::Handle,
+    active: bool,
+    pal: Palette,
+    message: Message,
+) -> Element<'static, Message> {
+    let icon = svg(handle)
+        .width(Length::Fixed(14.5))
+        .height(Length::Fixed(14.5))
+        .style(move |_, status| svg::Style {
+            color: Some(if active {
+                pal.accent
+            } else if matches!(status, svg::Status::Hovered) {
+                pal.text_primary
+            } else {
+                pal.text_secondary
+            }),
+        });
+    button(
+        container(icon)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .width(Length::Fixed(26.0))
+    .height(Length::Fixed(24.0))
+    .padding(0.0)
+    .on_press(message)
+    .style(move |_, status| styles::icon_btn_style(pal, active, status))
+    .into()
+}
+
+fn toolbar_sep(pal: Palette) -> Element<'static, Message> {
+    container(
+        container(Space::new().width(1.0).height(15.0)).style(move |_| container::Style {
+            background: Some(pal.border_subtle.into()),
+            ..Default::default()
+        }),
+    )
+    .padding(Padding::from([0.0, 4.0]))
+    .into()
+}
+
+fn mode_pill_segment(
+    label: &str,
+    handle: svg::Handle,
+    active: bool,
+    pal: Palette,
+    message: Message,
+) -> Element<'static, Message> {
+    let icon_color = if active { pal.accent } else { pal.text_secondary };
+    let text_color = if active { pal.text_primary } else { pal.text_secondary };
+    let content = row![
+        svg_icon(handle, 12.5, icon_color),
+        text(label.to_string()).size(11.5).color(text_color),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    button(content)
+        .padding(Padding::from([3.0, 9.0]))
+        .on_press(message)
+        .style(move |_, status| styles::segment_btn_style(pal, active, true, status))
+        .into()
+}
+
+fn width_segment(
+    label: &str,
+    mode: usize,
+    active: bool,
+    pal: Palette,
+) -> Element<'static, Message> {
+    let color = if active { pal.accent } else { pal.text_secondary };
+    button(text(label.to_string()).size(11.5).color(color))
+        .padding(Padding::from([3.0, 9.0]))
+        .on_press(Message::SetWidthMode(mode))
+        .style(move |_, status| styles::segment_btn_style(pal, active, false, status))
+        .into()
+}
+
+fn stepper_icon_btn(
+    handle: svg::Handle,
+    pal: Palette,
+    message: Message,
+) -> Element<'static, Message> {
+    let icon = svg(handle)
+        .width(Length::Fixed(13.0))
+        .height(Length::Fixed(13.0))
+        .style(move |_, status| svg::Style {
+            color: Some(if matches!(status, svg::Status::Hovered) {
+                pal.text_primary
+            } else {
+                pal.text_secondary
+            }),
+        });
+    button(
+        container(icon)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .width(Length::Fixed(24.0))
+    .height(Length::Fixed(22.0))
+    .padding(0.0)
+    .on_press(message)
+    .style(move |_, status| styles::icon_btn_style(pal, false, status))
+    .into()
 }
 
 fn window_icon_button(
@@ -2191,17 +2682,17 @@ fn window_icon_button(
     message: Message,
 ) -> Button<'static, Message> {
     let icon = svg(handle)
-        .width(Length::Fixed(17.0))
-        .height(Length::Fixed(17.0))
+        .width(Length::Fixed(14.0))
+        .height(Length::Fixed(14.0))
         .style(move |_, status| svg::Style {
             color: Some(if matches!(status, svg::Status::Hovered) {
                 if close {
                     Color::WHITE
                 } else {
-                    pal.accent
+                    pal.text_primary
                 }
             } else {
-                pal.text
+                pal.text_secondary
             }),
         });
     let content = container(icon)
@@ -2210,33 +2701,11 @@ fn window_icon_button(
         .center_x(Length::Fill)
         .center_y(Length::Fill);
     button(content)
-        .width(Length::Fixed(42.0))
+        .width(Length::Fixed(40.0))
         .height(Length::Fixed(HEADER_HEIGHT))
         .padding(Padding::from(0.0))
         .on_press(message)
-        .style(move |_, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let background = if hovered {
-                if close {
-                    Color::from_rgb8(0xE8, 0x11, 0x23)
-                } else {
-                    pal.code_bg
-                }
-            } else {
-                pal.panel
-            };
-            button::Style {
-                background: Some(background.into()),
-                text_color: if hovered && close {
-                    Color::WHITE
-                } else {
-                    pal.muted
-                },
-                border: Border::default(),
-                shadow: Shadow::default(),
-                ..Default::default()
-            }
-        })
+        .style(move |_, status| styles::window_btn_style(pal, close, status))
 }
 
 fn menu_row(
@@ -2246,62 +2715,35 @@ fn menu_row(
     message: Message,
     pal: Palette,
 ) -> Button<'static, Message> {
+    let check_slot: Element<'static, Message> = if checked == Some(true) {
+        svg_icon(icons::check(), 13.0, pal.accent)
+    } else {
+        Space::new().width(13.0).into()
+    };
     let row = row![
-        text(label.to_string()).size(13).color(pal.text),
+        text(label.to_string()).size(12.5).color(pal.text_primary),
         Space::new().width(Length::Fill),
-        text(if checked == Some(true) { "✓" } else { "" })
-            .size(12)
-            .color(pal.accent),
-        text(shortcut.to_string()).size(11).color(pal.muted),
+        check_slot,
+        text(shortcut.to_string()).size(11).color(pal.text_muted),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
     button(row)
         .width(Length::Fill)
-        .padding(Padding::from([7.0, 8.0]))
+        .padding(Padding::from([6.5, 8.0]))
         .on_press(message)
-        .style(move |_, status| menu_button_style(status, pal))
-}
-
-fn menu_button_style(status: button::Status, pal: Palette) -> button::Style {
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    button::Style {
-        background: if hovered {
-            Some(pal.code_bg.into())
-        } else {
-            None
-        },
-        text_color: pal.text,
-        border: Border::default(),
-        shadow: Shadow::default(),
-        ..Default::default()
-    }
+        .style(move |_, status| styles::menu_row_style(pal, status))
 }
 
 fn section_label(label: &str, pal: Palette) -> Element<'static, Message> {
-    container(text(label.to_string()).size(11).color(pal.muted))
+    container(text(label.to_string()).size(11).color(pal.text_muted))
         .padding(Padding {
-            top: 8.0,
-            right: 8.0,
+            top: 4.0,
+            right: 6.0,
             bottom: 4.0,
-            left: 8.0,
+            left: 6.0,
         })
         .into()
-}
-
-fn text_input_style(pal: Palette) -> text_input::Style {
-    text_input::Style {
-        background: pal.code_bg.into(),
-        border: Border {
-            color: pal.border,
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        icon: pal.muted,
-        placeholder: pal.muted,
-        value: pal.text,
-        selection: pal.selection,
-    }
 }
 
 fn hline(color: Color, height: f32) -> Element<'static, Message> {
@@ -2409,5 +2851,25 @@ mod tests {
         assert!(!app.find_open);
         assert!(app.editing);
         assert!((app.scroll_ratio - 0.55).abs() < 0.001);
+    }
+
+    #[test]
+    fn pure_black_theme_width_preset_and_case_find_work() {
+        let (mut app, _) = App::new(None, Session::default(), Instant::now(), None);
+        let _ = app.update(Message::SetTheme(4));
+        assert_eq!(app.theme_idx, 4);
+        assert_eq!(theme::all()[app.theme_idx].name, "纯黑");
+
+        let _ = app.update(Message::SetWidthMode(0));
+        assert_eq!(app.width_mode, 0);
+        let _ = app.update(Message::SetWidthMode(2));
+        assert_eq!(app.width_mode, 2);
+
+        app.doc = Arc::new(doc::parse("Alpha alpha ALPHA", None));
+        let _ = app.update(Message::OpenFind);
+        let _ = app.update(Message::FindInput(String::from("Alpha")));
+        assert_eq!(app.matches.len(), 3);
+        let _ = app.update(Message::ToggleFindCase);
+        assert_eq!(app.matches.len(), 1);
     }
 }

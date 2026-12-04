@@ -1,4 +1,4 @@
-use crate::doc::{self, Block, BlockKind, Doc, Run};
+use crate::doc::{self, Block, BlockKind, Doc, Run, TextMatch};
 use crate::table::{self, CellAlign, Table};
 use iced::widget::Id as WidgetId;
 use std::path::Path;
@@ -799,6 +799,141 @@ impl EditorState {
         doc::rebuild_metadata(doc);
         self.dirty = true;
         true
+    }
+
+    pub fn replace_match(
+        &mut self,
+        doc: &mut Doc,
+        m: &TextMatch,
+        replacement: &str,
+    ) -> bool {
+        let clean = replacement.replace(['\r', '\n'], "");
+        let Some(block) = doc.blocks.get(m.block) else {
+            return false;
+        };
+        if matches!(block.kind, BlockKind::Rule | BlockKind::Image { .. }) {
+            return false;
+        }
+        self.push_undo(doc);
+        let Some(block_mut) = doc.block_mut(m.block) else {
+            self.undo.pop();
+            return false;
+        };
+        let words_before = doc::count_words_in(&block_mut.plain);
+        let mut applied = false;
+        let mut new_caret = self.caret;
+        block_mut.raw = None;
+        match &mut block_mut.kind {
+            BlockKind::Table(table) => {
+                if let Some((ci, cell)) = table.cells.iter_mut().enumerate().find(|(_, c)| {
+                    m.start >= c.plain_range.start && m.end <= c.plain_range.end
+                }) {
+                    let from = m.start - cell.plain_range.start;
+                    let to = m.end - cell.plain_range.start;
+                    delete_from_runs(&mut cell.runs, from, to);
+                    insert_into_runs(&mut cell.runs, from, &clean);
+                    table.refresh_plain();
+                    block_mut.plain = table.plain.clone();
+                    new_caret = DocPos::new(m.block, ci, from + clean.len());
+                    applied = true;
+                }
+            }
+            BlockKind::Code { .. } => {
+                let from = m.start.min(block_mut.plain.len());
+                let to = m.end.max(from).min(block_mut.plain.len());
+                delete_from_runs(&mut block_mut.runs, from, to);
+                insert_into_runs_preserve_code(&mut block_mut.runs, from, &clean);
+                block_mut.plain = runs_plain(&block_mut.runs);
+                new_caret = DocPos::new(m.block, 0, from + clean.len());
+                applied = true;
+            }
+            _ => {
+                let from = m.start.min(block_mut.plain.len());
+                let to = m.end.max(from).min(block_mut.plain.len());
+                delete_from_runs(&mut block_mut.runs, from, to);
+                insert_into_runs(&mut block_mut.runs, from, &clean);
+                block_mut.plain = runs_plain(&block_mut.runs);
+                new_caret = DocPos::new(m.block, 0, from + clean.len());
+                applied = true;
+            }
+        }
+        if !applied {
+            self.undo.pop();
+            return false;
+        }
+        let words_after = doc::count_words_in(&block_mut.plain);
+        let words_delta = words_after as isize - words_before as isize;
+        self.caret = new_caret;
+        self.anchor = None;
+        doc::apply_inline_edit(doc, m.block, words_delta);
+        self.dirty = true;
+        true
+    }
+
+    pub fn replace_all(
+        &mut self,
+        doc: &mut Doc,
+        matches: &[TextMatch],
+        replacement: &str,
+    ) -> usize {
+        if matches.is_empty() {
+            return 0;
+        }
+        let clean = replacement.replace(['\r', '\n'], "");
+        self.push_undo(doc);
+        let mut count = 0usize;
+        for m in matches.iter().rev() {
+            let Some(block) = doc.blocks.get(m.block) else {
+                continue;
+            };
+            if matches!(block.kind, BlockKind::Rule | BlockKind::Image { .. }) {
+                continue;
+            }
+            let Some(block_mut) = doc.block_mut(m.block) else {
+                continue;
+            };
+            block_mut.raw = None;
+            match &mut block_mut.kind {
+                BlockKind::Table(table) => {
+                    if let Some(cell) = table.cells.iter_mut().find(|c| {
+                        m.start >= c.plain_range.start && m.end <= c.plain_range.end
+                    }) {
+                        let from = m.start - cell.plain_range.start;
+                        let to = m.end - cell.plain_range.start;
+                        delete_from_runs(&mut cell.runs, from, to);
+                        insert_into_runs(&mut cell.runs, from, &clean);
+                        table.refresh_plain();
+                        block_mut.plain = table.plain.clone();
+                        count += 1;
+                    }
+                }
+                BlockKind::Code { .. } => {
+                    let from = m.start.min(block_mut.plain.len());
+                    let to = m.end.max(from).min(block_mut.plain.len());
+                    delete_from_runs(&mut block_mut.runs, from, to);
+                    insert_into_runs_preserve_code(&mut block_mut.runs, from, &clean);
+                    block_mut.plain = runs_plain(&block_mut.runs);
+                    count += 1;
+                }
+                _ => {
+                    let from = m.start.min(block_mut.plain.len());
+                    let to = m.end.max(from).min(block_mut.plain.len());
+                    delete_from_runs(&mut block_mut.runs, from, to);
+                    insert_into_runs(&mut block_mut.runs, from, &clean);
+                    block_mut.plain = runs_plain(&block_mut.runs);
+                    count += 1;
+                }
+            }
+        }
+        if count == 0 {
+            self.undo.pop();
+            return 0;
+        }
+        self.anchor = None;
+        doc::rebuild_metadata(doc);
+        self.clamp(doc);
+        self.dirty = true;
+        count
     }
 
     pub fn delete_selection(&mut self, doc: &mut Doc) -> bool {
@@ -2039,5 +2174,25 @@ mod tests {
         assert_eq!(tbl.alignments[1], CellAlign::Center);
         let md = doc::serialize(&doc);
         assert!(md.contains(":---:"));
+    }
+
+    #[test]
+    fn replace_single_and_all_supports_text_and_tables() {
+        let mut doc = doc::parse("foo bar foo\n\n| A | B |\n| --- | --- |\n| foo | baz |\n", None);
+        let mut ed = EditorState::new();
+        let hits = doc::find_matches(&doc, "foo");
+        assert_eq!(hits.len(), 3);
+        assert!(ed.replace_match(&mut doc, &hits[0], "qux"));
+        assert_eq!(doc.blocks[0].plain, "qux bar foo");
+        let hits2 = doc::find_matches(&doc, "foo");
+        assert_eq!(hits2.len(), 2);
+        assert_eq!(ed.replace_all(&mut doc, &hits2, "ok"), 2);
+        assert_eq!(doc.blocks[0].plain, "qux bar ok");
+        let BlockKind::Table(tbl) = &doc.blocks[1].kind else {
+            panic!("expected table");
+        };
+        assert_eq!(tbl.cells[2].plain, "ok");
+        assert!(ed.undo(&mut doc));
+        assert_eq!(doc.blocks[0].plain, "qux bar foo");
     }
 }
