@@ -6,7 +6,7 @@
 
 **让打开 Markdown，像翻开一页安静的纸。**
 
-Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7.4 MB
+Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7.5 MB
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 ![iced](https://img.shields.io/badge/iced-0.14-blue)
@@ -52,7 +52,7 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 
 ### 🪶 单文件绿色便携
 
-- `sudu.exe` **12.1 MB**（wgpu 硬件加速）/ `sudu-tiny.exe` **7.4 MB**（tiny-skia 软件渲染，无 GPU 依赖）。
+- `sudu.exe` **12.1 MB**（wgpu 硬件加速）/ `sudu-tiny.exe` **7.5 MB**（tiny-skia 软件渲染，无 GPU 依赖）。
 - 免安装、无注册表写入、无后台进程、无联网请求；会话只写一个本地 JSON。
 
 ## 性能对比 Performance
@@ -153,8 +153,8 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 | 文件 | 适合 | 体积 | 特点 |
 | --- | --- | ---: | --- |
 | `sudu.exe` | 日常使用 | 12.1 MB | wgpu 硬件渲染（默认 Vulkan 低功耗），滚动最跟手 |
-| `sudu-tiny.exe` | 老机器 / 虚拟机 / 无 GPU 环境 | 7.4 MB | tiny-skia 软件渲染，启动 140 ms 级，内存约 60 MB |
-| `sudu-v0.3.1-win64.zip` | 一次拿全 | 8.9 MB | 两个 exe + LICENSE |
+| `sudu-tiny.exe` | 老机器 / 虚拟机 / 无 GPU 环境 | 7.5 MB | tiny-skia 软件渲染，启动 140 ms 级，内存约 60 MB |
+| `sudu-v0.3.1-win64.zip` | 一次拿全 | 9.0 MB | 两个 exe + LICENSE |
 | `SHA256SUMS.txt` | 校验 | — | 下载后核对 |
 
 Windows 11 x64，绿色免安装。exe 未做代码签名，首次运行可能被 SmartScreen 拦截：点「更多信息」→「仍要运行」。
