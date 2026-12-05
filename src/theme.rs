@@ -167,6 +167,20 @@ pub fn ui_font() -> Font {
     fonts().ui
 }
 
+pub fn body_font_name() -> &'static str {
+    match fonts().sans.family {
+        iced::font::Family::Name(name) => name,
+        _ => "Sans Serif",
+    }
+}
+
+pub fn mono_font_name() -> &'static str {
+    match fonts().mono.family {
+        iced::font::Family::Name(name) => name,
+        _ => "Monospace",
+    }
+}
+
 pub fn all() -> &'static [Theme; COUNT] {
     static THEMES: OnceLock<[Theme; COUNT]> = OnceLock::new();
     THEMES.get_or_init(|| {

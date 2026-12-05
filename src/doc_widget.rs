@@ -117,6 +117,7 @@ pub struct DocWidget<'a> {
     pub theme_idx: usize,
     pub body_font: Font,
     pub mono_font: Font,
+    pub fonts_rev: u64,
     pub size: f32,
     pub line: f32,
     pub content_width: f32,
@@ -307,6 +308,7 @@ pub struct DocWidgetState {
     width_q: u16,
     size_q: u16,
     line_q: u16,
+    fonts_rev: u64,
     theme_idx: usize,
     editing: bool,
     blocks: Vec<CachedBlock>,
@@ -379,6 +381,7 @@ impl Default for DocWidgetState {
             width_q: 0,
             size_q: 0,
             line_q: 0,
+            fonts_rev: 0,
             theme_idx: 0,
             editing: false,
             blocks: Vec::new(),
@@ -445,6 +448,7 @@ impl DocWidgetState {
         let style_changed = self.width_q != width_q
             || self.size_q != size_q
             || self.line_q != line_q
+            || self.fonts_rev != widget.fonts_rev
             || self.theme_idx != widget.theme_idx
             || self.editing != widget.editing;
 
@@ -480,6 +484,7 @@ impl DocWidgetState {
             self.width_q = width_q;
             self.size_q = size_q;
             self.line_q = line_q;
+            self.fonts_rev = widget.fonts_rev;
             self.theme_idx = widget.theme_idx;
             if self.editing != widget.editing {
                 self.editing = widget.editing;
@@ -4124,6 +4129,7 @@ mod tests {
             theme_idx: 0,
             body_font: Font::DEFAULT,
             mono_font: Font::MONOSPACE,
+            fonts_rev: 0,
             size: 16.0,
             line: 1.75,
             content_width: 740.0,
@@ -4152,5 +4158,46 @@ mod tests {
         assert_eq!(state.blocks[1].measured_width, 0.0);
         assert_eq!(state.blocks[2].measured_width, 740.0);
         assert!(state.prefix_ys[2] > state.prefix_ys[1] + 50.0);
+    }
+
+    #[test]
+    fn font_switch_invalidates_shaping_cache() {
+        let doc = Arc::new(doc::parse("第一段\n\n第二段", None));
+        let mut state = DocWidgetState::default();
+        let pal = crate::theme::all()[0].pal;
+        let w1 = DocWidget {
+            id: iced::widget::Id::new("doc"),
+            doc: doc.clone(),
+            doc_rev: 1,
+            edited_block: None,
+            materialize_hint: None,
+            images: Arc::new(ImageStore::new()),
+            pal,
+            theme_idx: 0,
+            body_font: Font::DEFAULT,
+            mono_font: Font::MONOSPACE,
+            fonts_rev: 0,
+            size: 16.0,
+            line: 1.75,
+            content_width: 740.0,
+            editing: false,
+            overlay_open: false,
+            caret: DocPos::new(0, 0, 0),
+            anchor: None,
+            search: None,
+            search_current: None,
+            search_rev: 0,
+            renders: Arc::new(AtomicU32::new(0)),
+            on_action: Box::new(|_| crate::app::Message::Noop),
+        };
+        state.sync(&w1);
+        state.blocks[0].measured_width = 740.0;
+
+        let w2 = DocWidget {
+            fonts_rev: 1,
+            ..w1
+        };
+        state.sync(&w2);
+        assert_eq!(state.blocks[0].measured_width, 0.0);
     }
 }

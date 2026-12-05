@@ -9,6 +9,8 @@ pub struct Session {
     pub font_scale: f32,
     pub width_mode: usize,
     pub sidebar_open: bool,
+    pub body_font: Option<String>,
+    pub code_font: Option<String>,
     pub window_size: [f32; 2],
     pub window_pos: Option<[f32; 2]>,
     pub maximized: bool,
@@ -24,6 +26,8 @@ impl Default for Session {
             font_scale: 1.0,
             width_mode: 1,
             sidebar_open: false,
+            body_font: None,
+            code_font: None,
             window_size: [1120.0, 820.0],
             window_pos: None,
             maximized: false,
@@ -98,6 +102,14 @@ pub fn to_json(session: &Session) -> String {
     out.push_str(&format!("  \"font_scale\": {:.3},\n", session.font_scale.clamp(0.8, 1.6)));
     out.push_str(&format!("  \"width_mode\": {},\n", session.width_mode.min(2)));
     out.push_str(&format!("  \"sidebar_open\": {},\n", session.sidebar_open));
+    match &session.body_font {
+        Some(font) => out.push_str(&format!("  \"body_font\": \"{}\",\n", escape_json(font))),
+        None => out.push_str("  \"body_font\": null,\n"),
+    }
+    match &session.code_font {
+        Some(font) => out.push_str(&format!("  \"code_font\": \"{}\",\n", escape_json(font))),
+        None => out.push_str("  \"code_font\": null,\n"),
+    }
     out.push_str(&format!(
         "  \"window_size\": [{:.1}, {:.1}],\n",
         session.window_size[0].max(720.0),
@@ -166,6 +178,20 @@ pub fn parse_json(raw: &str) -> Option<Session> {
             }
             "sidebar_open" => {
                 session.sidebar_open = parser.read_bool()?;
+            }
+            "body_font" => {
+                if parser.eat_literal("null") {
+                    session.body_font = None;
+                } else {
+                    session.body_font = Some(parser.read_string()?).filter(|name| !name.is_empty());
+                }
+            }
+            "code_font" => {
+                if parser.eat_literal("null") {
+                    session.code_font = None;
+                } else {
+                    session.code_font = Some(parser.read_string()?).filter(|name| !name.is_empty());
+                }
             }
             "maximized" => {
                 session.maximized = parser.read_bool()?;
@@ -438,5 +464,19 @@ mod tests {
         assert!(parsed.sidebar_open);
         assert_eq!(parsed.window_pos, Some([120.0, 60.0]));
         assert_eq!(parsed.recent_ratios.len(), 1);
+    }
+
+    #[test]
+    fn session_json_roundtrip_keeps_custom_fonts() {
+        let mut s = Session::default();
+        s.body_font = Some(String::from("MiSans"));
+        s.code_font = Some(String::from("Cascadia Mono"));
+        let parsed = parse_json(&to_json(&s)).expect("parse session");
+        assert_eq!(parsed.body_font.as_deref(), Some("MiSans"));
+        assert_eq!(parsed.code_font.as_deref(), Some("Cascadia Mono"));
+
+        let cleared = parse_json(&to_json(&Session::default())).expect("parse session");
+        assert_eq!(cleared.body_font, None);
+        assert_eq!(cleared.code_font, None);
     }
 }

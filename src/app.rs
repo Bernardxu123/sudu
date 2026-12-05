@@ -1,6 +1,7 @@
 use crate::doc::{self, BlockKind, Doc, Link, TextMatch};
 use crate::doc_widget::{DocAction, DocWidget, SearchIndex};
 use crate::editor::{clamp_pos, DocPos, EditorState, FormatKind, TableOp};
+use crate::fonts;
 use crate::images::ImageStore;
 use crate::offsets;
 use crate::session::{self, Session};
@@ -42,6 +43,8 @@ pub enum Message {
     SetWidthMode(usize),
     FontInc,
     FontDec,
+    CycleBodyFont(i8),
+    CycleCodeFont(i8),
     ToggleSidebar,
     ToggleSettings,
     ToggleEdit,
@@ -119,6 +122,10 @@ pub struct App {
     theme_idx: usize,
     font_scale: f32,
     width_mode: usize,
+    body_font: Option<String>,
+    code_font: Option<String>,
+    fonts_rev: u64,
+    font_catalog: Option<fonts::Catalog>,
     sidebar_open: bool,
     settings_open: bool,
     editing: bool,
@@ -210,6 +217,8 @@ impl App {
         let font_scale = restored.font_scale.clamp(0.8, 1.6);
         let width_mode = restored.width_mode.min(2);
         let sidebar_open = restored.sidebar_open;
+        let body_font = restored.body_font.clone();
+        let code_font = restored.code_font.clone();
         let window_size = Size::new(
             restored.window_size[0].clamp(720.0, 3840.0),
             restored.window_size[1].clamp(480.0, 2160.0),
@@ -232,6 +241,10 @@ impl App {
             theme_idx,
             font_scale,
             width_mode,
+            body_font,
+            code_font,
+            fonts_rev: 0,
+            font_catalog: None,
             sidebar_open,
             settings_open: false,
             editing: false,
@@ -346,6 +359,14 @@ impl App {
                 self.persist_session();
                 self.after_metrics_change()
             }
+            Message::CycleBodyFont(step) => {
+                self.cycle_body_font(step);
+                self.after_metrics_change()
+            }
+            Message::CycleCodeFont(step) => {
+                self.cycle_code_font(step);
+                self.after_metrics_change()
+            }
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 self.offsets.clear();
@@ -357,6 +378,9 @@ impl App {
                 self.settings_open = !self.settings_open;
                 self.about_open = false;
                 self.quick = None;
+                if self.settings_open {
+                    self.ensure_font_catalog();
+                }
                 Task::none()
             }
             Message::ToggleEdit => self.toggle_edit_mode(),
@@ -1012,6 +1036,8 @@ impl App {
         self.session.theme_idx = self.theme_idx;
         self.session.font_scale = self.font_scale;
         self.session.width_mode = self.width_mode;
+        self.session.body_font = self.body_font.clone();
+        self.session.code_font = self.code_font.clone();
         self.session.sidebar_open = self.sidebar_open;
         self.session.window_size = [self.window_size.width, self.window_size.height];
         if !self.maximized {
@@ -1113,6 +1139,93 @@ impl App {
                 0.0
             };
         }
+    }
+
+    fn body_face(&self, t: &Theme) -> iced::Font {
+        custom_face(self.body_font.as_deref()).unwrap_or(t.body)
+    }
+
+    fn code_face(&self, t: &Theme) -> iced::Font {
+        custom_face(self.code_font.as_deref()).unwrap_or(t.mono)
+    }
+
+    fn body_font_label(&self) -> String {
+        self.body_font
+            .clone()
+            .unwrap_or_else(|| String::from(theme::body_font_name()))
+    }
+
+    fn code_font_label(&self) -> String {
+        self.code_font
+            .clone()
+            .unwrap_or_else(|| String::from(theme::mono_font_name()))
+    }
+
+    fn ensure_font_catalog(&mut self) {
+        if self.font_catalog.is_some() {
+            return;
+        }
+        let span = crate::prof::span();
+        let catalog = crate::fonts::Catalog::scan();
+        crate::prof::report(
+            "fonts.scan",
+            &span,
+            &format!(
+                "body={} code={} [{}] / [{}]",
+                catalog.body.len(),
+                catalog.code.len(),
+                catalog.body.join(","),
+                catalog.code.join(",")
+            ),
+        );
+        self.font_catalog = Some(catalog);
+    }
+
+    fn cycle_body_font(&mut self, step: i8) {
+        self.ensure_font_catalog();
+        let options = self
+            .font_catalog
+            .as_ref()
+            .map(|catalog| catalog.body.clone())
+            .unwrap_or_default();
+        let next = crate::fonts::cycle(
+            self.body_font.as_deref(),
+            &options,
+            theme::body_font_name(),
+            step,
+        );
+        self.apply_fonts(next, self.code_font.clone());
+    }
+
+    fn cycle_code_font(&mut self, step: i8) {
+        self.ensure_font_catalog();
+        let options = self
+            .font_catalog
+            .as_ref()
+            .map(|catalog| catalog.code.clone())
+            .unwrap_or_default();
+        let next = crate::fonts::cycle(
+            self.code_font.as_deref(),
+            &options,
+            theme::mono_font_name(),
+            step,
+        );
+        self.apply_fonts(self.body_font.clone(), next);
+    }
+
+    fn apply_fonts(&mut self, body: Option<String>, code: Option<String>) {
+        if self.body_font == body && self.code_font == code {
+            return;
+        }
+        for name in [body.as_deref(), code.as_deref()].into_iter().flatten() {
+            if crate::fonts::is_external_family(name) {
+                crate::fonts::load_external(name);
+            }
+        }
+        self.body_font = body;
+        self.code_font = code;
+        self.fonts_rev += 1;
+        self.persist_session();
     }
 
     fn scroll_by(&mut self, delta: f32) -> Task<Message> {
@@ -1713,8 +1826,9 @@ impl App {
             images: self.images.clone(),
             pal,
             theme_idx: self.theme_idx,
-            body_font: t.body,
-            mono_font: t.mono,
+            body_font: self.body_face(t),
+            mono_font: self.code_face(t),
+            fonts_rev: self.fonts_rev,
             size: t.size * self.font_scale,
             line: t.line,
             content_width: width,
@@ -2006,6 +2120,21 @@ impl App {
         .padding(Padding::from([4.0, 6.0]))
         .align_y(Alignment::Center);
 
+        let body_row = font_cycle_row(
+            "正文",
+            &self.body_font_label(),
+            pal,
+            Message::CycleBodyFont(-1),
+            Message::CycleBodyFont(1),
+        );
+        let code_row = font_cycle_row(
+            "代码",
+            &self.code_font_label(),
+            pal,
+            Message::CycleCodeFont(-1),
+            Message::CycleCodeFont(1),
+        );
+
         let menu = column![
             section_label("主题", pal),
             container(swatch_row)
@@ -2017,6 +2146,8 @@ impl App {
             Space::new().height(4.0),
             font_row,
             width_row,
+            body_row,
+            code_row,
             Space::new().height(4.0),
             hline(pal.border_subtle, 1.0),
             Space::new().height(2.0),
@@ -2412,6 +2543,46 @@ fn effective_max_width(width_mode: usize, theme_width: f32) -> f32 {
         2 => 920.0,
         _ => theme_width,
     }
+}
+
+fn custom_face(name: Option<&str>) -> Option<iced::Font> {
+    let name = name.filter(|value| !value.is_empty())?;
+    Some(crate::fonts::font(
+        name,
+        iced::font::Weight::Normal,
+        iced::font::Style::Normal,
+    ))
+}
+
+fn font_cycle_row(
+    label: &'static str,
+    name: &str,
+    pal: Palette,
+    previous: Message,
+    next: Message,
+) -> Element<'static, Message> {
+    let shown = truncate_single_line(name, 132.0, 12.0);
+    let cycler = container(
+        row![
+            icon_button(icons::chevron_left(), 13.0, false, pal, previous),
+            container(text(shown).size(12).color(pal.text_primary))
+                .width(Length::Fixed(140.0))
+                .center_x(Length::Fixed(140.0)),
+            icon_button(icons::chevron_right(), 13.0, false, pal, next),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(2.0)
+    .style(move |_| styles::surface_segment_group(pal));
+
+    row![
+        text(label).size(12.5).color(pal.text_primary),
+        Space::new().width(Length::Fill),
+        cycler,
+    ]
+    .padding(Padding::from([4.0, 6.0]))
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn scroll_adjust_base(seen: f32, intended: f32) -> f32 {

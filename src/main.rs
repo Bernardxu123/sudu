@@ -5,6 +5,7 @@ mod app;
 mod doc;
 mod doc_widget;
 mod editor;
+mod fonts;
 mod images;
 mod offsets;
 mod prof;
@@ -81,6 +82,13 @@ fn main() -> iced::Result {
         icon,
         ..Default::default()
     };
+    let font_span = prof::span();
+    let external_fonts = fonts::startup_fonts(&restored);
+    prof::report(
+        "main.fonts",
+        &font_span,
+        &format!("external={}", external_fonts.len()),
+    );
     let app = iced::application(
         move || {
             let (mut app_state, startup_task) =
@@ -104,6 +112,9 @@ fn main() -> iced::Result {
     .subscription(app::App::subscription)
     .window(window)
     .default_font(theme::ui_font());
+    let app = external_fonts
+        .into_iter()
+        .fold(app, |app, bytes| app.font(bytes));
     prof::report(
         "main.setup",
         &setup,
