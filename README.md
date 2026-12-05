@@ -70,9 +70,16 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 
 > 滚动帧 p99 从 6.59 ms 降到 0.70 ms 后，CPU 侧已没有一帧逼近 16.7 ms 的帧预算；剩余抖动来自操作系统的呈现调度，而非渲染本身。
 
-## v0.3.0 升级清单 What's New
+## 升级清单 What's New
 
-### 底层性能重构
+### v0.3.1 · 自定义字体（零内置、零首帧）
+
+- **正文与代码可换字体**：设置 Popover 里用 `‹ 名称 ›` 左右循环，切换即时重排并写入 `session.json`；默认仍是微软雅黑 / Consolas。
+- **零内置**：不打包任何字体文件，exe 体积一个字节不涨。候选只列**本机真实可用**的字体（查运行中的字体数据库，不是猜文件名），白名单含 MiSans、HarmonyOS Sans SC、Source Han Sans SC、Noto Sans CJK SC、Cascadia Mono/Code、JetBrains Mono、Fira Code、Sarasa Mono SC 等。
+- **两种来源**：系统已装字体，以及 exe 同级 `fonts/` 目录下的 `.ttf` / `.otf`（读 OpenType name 表取家族名，等宽字自动进代码候选）。
+- **零首帧代价**：没有 `fonts/` 目录时启动只多一次 `Path::exists`（实测 `main.fonts 0.0 ms`，11 轮交错 A/B TTFF 366.6 → 365.3 ms，无退化）；列表在第一次打开设置时才懒扫描（0.3 ms）；`session.json` 选中外挂字体时启动只加载那一个文件。
+
+### v0.3.0 · 底层性能重构
 
 - **启动链路**：默认选择 Vulkan + 低功耗偏好（存在 `vulkan-1.dll` 时生效，外部 `WGPU_*` 环境变量仍可覆盖，`SUDU_GPU=off` 可关闭），TTFF −59.5%。
 - **图片管线重写**：`ImageStore` 只读文件头（PNG/GIF/BMP/WEBP/JPEG/SVG，<0.05 ms）拿到尺寸立刻占位，真实解码与降采样交给后台线程与 64 张 LRU 缓存；布局与绘制路径中不再有任何同步解码。
@@ -84,13 +91,12 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 - **`mimalloc` 全局分配器**，交错 A/B 下布局 −20%、帧 p99 −26%。构建期拒绝了两项无实测收益的改动（fat LTO、复杂脚本降级整形）。
 - **顺带修掉的跳转缺陷**：搜索/大纲跳转曾被一帧之前的布局回包消费掉，现已正确落位。
 
-### 苹果极简界面与交互升级
+### v0.3.0 · 苹果极简界面与交互升级
 
 - **五主题体系**：`ThemeId` + 静态缓存，新增纯黑 OLED；统一表面 / 文字 / 点缀三阶色板与圆角规范。
 - **31 枚 1.5px 线性 SVG 图标**替换全部粗细混杂的图标；双后端渲染一致。
 - **悬浮查找/替换卡**：右上角 1px 描边零阴影，`Aa` 大小写、暖琥珀 `n / m` 计数胶囊、正文淡暖黄/暖橙双级高亮。
-- **设置 Popover**：5 枚圆形主题色卡预览、`− 17px +` 字号步进、窄/适中/宽三档版心，以及 `‹ 字体 ›` 循环切换的正文/代码字体。
-- **自定义字体，零内置零开销**：不打包任何字体文件；正文与代码字体从本机已装字体与 exe 同级 `fonts/` 目录（`.ttf` / `.otf`）中挑选，**只展示真实可用的项**。字体只在需要时加载：首帧零扫描，设置面板首次打开才懒扫描一次（约 0.3 ms）。
+- **设置 Popover**：5 枚圆形主题色卡预览、`− 17px +` 字号步进、窄/适中/宽三档版心。
 - **正文细节**：表格去竖线、单元格呼吸感、标题左侧 `#` 轻标、6px 细滚动条、顶栏面包屑 + 阅读/编辑胶囊。
 - **大纲侧栏**：3px 激活指示条、标题层级缩进、当前章节自动跟随。
 
@@ -142,13 +148,13 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 
 ## 下载与使用 Download
 
-到 [Releases](https://github.com/Bernardxu123/sudu/releases/latest) 取 `v0.3.0`：
+到 [Releases](https://github.com/Bernardxu123/sudu/releases/latest) 取 `v0.3.1`：
 
 | 文件 | 适合 | 体积 | 特点 |
 | --- | --- | ---: | --- |
 | `sudu.exe` | 日常使用 | 12.1 MB | wgpu 硬件渲染（默认 Vulkan 低功耗），滚动最跟手 |
 | `sudu-tiny.exe` | 老机器 / 虚拟机 / 无 GPU 环境 | 7.4 MB | tiny-skia 软件渲染，启动 140 ms 级，内存约 60 MB |
-| `sudu-v0.3.0-win64.zip` | 一次拿全 | 8.9 MB | 两个 exe + LICENSE |
+| `sudu-v0.3.1-win64.zip` | 一次拿全 | 8.9 MB | 两个 exe + LICENSE |
 | `SHA256SUMS.txt` | 校验 | — | 下载后核对 |
 
 Windows 11 x64，绿色免安装。exe 未做代码签名，首次运行可能被 SmartScreen 拦截：点「更多信息」→「仍要运行」。
