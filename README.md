@@ -48,6 +48,7 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 
 - 统一 `DocWidget` 连续渲染态原位编辑：标题仍是标题、表格仍是表格，直接点进去改。
 - **完整表格引擎**：标准 GFM + 原生 HTML `<table>`（含 `colspan` / `rowspan`）、超宽表独立横向滚动、单元格内查找替换与撤销重做。
+- **鼠标悬停代码块即出复制按钮**：右上角原位把语言角标换成 24px 小按钮，一点复制纯代码正文（不含围栏与语言行），对勾反馈 1.5s 自动回退；编辑态也不会误落光标。
 - 三档版心宽度（窄 / 适中 / 宽）、17px 字号步进、会话记忆（文件、阅读进度、主题、字号、版心、窗口位置）。
 
 ### 🪶 单文件绿色便携
@@ -71,6 +72,13 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 > 滚动帧 p99 从 6.59 ms 降到 0.70 ms 后，CPU 侧已没有一帧逼近 16.7 ms 的帧预算；剩余抖动来自操作系统的呈现调度，而非渲染本身。
 
 ## 升级清单 What's New
+
+### v0.3.2 · 代码块悬停复制
+
+- **静止态不变**：右上角仍只显示柔和的语言角标；鼠标进入代码块才原位换成按钮。
+- **一次点击拿到干净代码**：复制的是代码正文，` ``` ` 围栏与 `rust` 这类语言行不会混进剪贴板；点击事件被拦截，阅读态不选中、编辑态不跳光标。
+- **只在该重绘时重绘**：悬停状态全部下沉到 `DocWidgetState`，同一块内移动鼠标不触发重绘；「已复制」靠排一次定时帧回退，没有轮询。
+- 视觉沿用设计 Token：24px 高、6px 圆角、`bg_surface` 不透明底、1px 细描边、零阴影，悬停时切 `bg_hover` / `border_strong`。
 
 ### v0.3.1 · 自定义字体（零内置、零首帧）
 
@@ -148,13 +156,13 @@ Rust + iced 0.14 100% 原生自绘 · 无 Electron · 无 WebView · 单文件 7
 
 ## 下载与使用 Download
 
-到 [Releases](https://github.com/Bernardxu123/sudu/releases/latest) 取 `v0.3.1`：
+到 [Releases](https://github.com/Bernardxu123/sudu/releases/latest) 取 `v0.3.2`：
 
 | 文件 | 适合 | 体积 | 特点 |
 | --- | --- | ---: | --- |
 | `sudu.exe` | 日常使用 | 12.1 MB | wgpu 硬件渲染（默认 Vulkan 低功耗），滚动最跟手 |
 | `sudu-tiny.exe` | 老机器 / 虚拟机 / 无 GPU 环境 | 7.5 MB | tiny-skia 软件渲染，启动 140 ms 级，内存约 60 MB |
-| `sudu-v0.3.1-win64.zip` | 一次拿全 | 9.0 MB | 两个 exe + LICENSE |
+| `sudu-v0.3.2-win64.zip` | 一次拿全 | 9.0 MB | 两个 exe + LICENSE |
 | `SHA256SUMS.txt` | 校验 | — | 下载后核对 |
 
 Windows 11 x64，绿色免安装。exe 未做代码签名，首次运行可能被 SmartScreen 拦截：点「更多信息」→「仍要运行」。
