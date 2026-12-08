@@ -875,6 +875,7 @@ impl App {
                 Task::none()
             }
             DocAction::FollowLink(link) => self.follow_link(link),
+            DocAction::CopyCode(text) => iced::clipboard::write(text),
             DocAction::ScrollToY(y) => offsets::scroll_to_y(y),
             DocAction::RequestImages(requests) => {
                 let jobs: Vec<crate::images::ImageJob> = requests

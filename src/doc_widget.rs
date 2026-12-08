@@ -34,6 +34,10 @@ const BLINK_PERIOD_MS: u128 = 1060;
 const DOUBLE_CLICK_MS: u128 = 420;
 const MAX_IMAGE_HEIGHT: f32 = 560.0;
 const SCROLLBAR_HEIGHT: f32 = 12.0;
+const CODE_BTN_H: f32 = 24.0;
+const CODE_BTN_W: f32 = 72.0;
+const CODE_COPY_TTL: Duration = Duration::from_millis(1500);
+const CODE_COPY_SLACK: Duration = Duration::from_millis(30);
 
 #[derive(Clone, Debug)]
 pub enum DocAction {
@@ -67,6 +71,7 @@ pub enum DocAction {
     Undo,
     Redo,
     FollowLink(Link),
+    CopyCode(String),
     ScrollToY(f32),
     AdjustScrollY(f32),
     RequestImages(Vec<(String, u32)>),
@@ -320,6 +325,9 @@ pub struct DocWidgetState {
     table_drag: Option<TableScrollDrag>,
     hovered_table: Option<(usize, usize)>,
     hovered_link: Option<(UnitId, usize)>,
+    hovered_code_block: Option<usize>,
+    hovered_copy_btn: bool,
+    copied_code_block: Option<(usize, Instant)>,
     read_caret: Option<DocPos>,
     read_anchor: Option<DocPos>,
     dragging: Option<DragMode>,
@@ -393,6 +401,9 @@ impl Default for DocWidgetState {
             table_drag: None,
             hovered_table: None,
             hovered_link: None,
+            hovered_code_block: None,
+            hovered_copy_btn: false,
+            copied_code_block: None,
             read_caret: None,
             read_anchor: None,
             dragging: None,
@@ -522,8 +533,11 @@ impl DocWidgetState {
             if !same_count || widget.edited_block.is_none() {
                 self.read_caret = None;
                 self.read_anchor = None;
-                self.hovered_link = None;
-                self.hovered_table = None;
+            self.hovered_link = None;
+            self.hovered_table = None;
+            self.hovered_code_block = None;
+            self.hovered_copy_btn = false;
+            self.copied_code_block = None;
                 self.table_scroll_x
                     .retain(|&idx, _| idx < widget.doc.blocks.len());
                 self.blocks = widget
@@ -973,6 +987,15 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                 shell.request_redraw();
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some((_, at)) = state.copied_code_block {
+                    let deadline = at + CODE_COPY_TTL;
+                    if *now >= deadline {
+                        state.copied_code_block = None;
+                        shell.request_redraw();
+                    } else {
+                        shell.request_redraw_at(deadline + CODE_COPY_SLACK);
+                    }
+                }
                 if self.editing && state.focused && state.window_focused && !self.overlay_open {
                     state.now = *now;
                     let until = BLINK_MS
@@ -1098,6 +1121,9 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         if state.hovered_link.is_some() && !self.editing {
             return mouse::Interaction::Pointer;
         }
+        if state.hovered_copy_btn {
+            return mouse::Interaction::Pointer;
+        }
         if let Some(pos) = cursor.position_in(layout.bounds()) {
             if let Some(hit) = hit_checkbox(state, self, pos) {
                 let _ = hit;
@@ -1135,6 +1161,7 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
         let selection = state.active_selection(self);
         let show_caret = self.editing && state.caret_is_visible_blink();
         let tp = TablePalette::from_palette(self.pal, false);
+        let copied_code = code_copy_state(state, Instant::now());
 
         for idx in visible_range {
             let Some(block) = self.doc.blocks.get(idx) else {
@@ -1235,6 +1262,10 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
                         self.mono_font,
                         self.size,
                         viewport,
+                        (state.hovered_code_block == Some(idx) || copied_code == Some(idx)).then_some((
+                            copied_code == Some(idx),
+                            state.hovered_copy_btn && state.hovered_code_block == Some(idx),
+                        )),
                     );
 
                     if let Some(cb) = checkbox_rect {
@@ -1486,19 +1517,31 @@ impl<'a> DocWidget<'a> {
 
                 let prev_table = state.hovered_table;
                 let prev_link = state.hovered_link;
+                let prev_code = (state.hovered_code_block, state.hovered_copy_btn);
                 if let Some(local) = cursor.position_in(bounds) {
                     if viewport.contains(cursor.position().unwrap_or(Point::ORIGIN)) {
                         state.hovered_table = hit_table_row(state, local);
                         state.hovered_link = hit_link_at(state, local);
+                        let hit =
+                            code_pointer_hit(state, &self.doc, local, bounds.width);
+                        state.hovered_code_block = hit.map(|(index, _)| index);
+                        state.hovered_copy_btn = hit.map(|(_, on_button)| on_button).unwrap_or(false);
                     } else {
                         state.hovered_table = None;
                         state.hovered_link = None;
+                        state.hovered_code_block = None;
+                        state.hovered_copy_btn = false;
                     }
                 } else {
                     state.hovered_table = None;
                     state.hovered_link = None;
+                    state.hovered_code_block = None;
+                    state.hovered_copy_btn = false;
                 }
-                if state.hovered_table != prev_table || state.hovered_link != prev_link {
+                if state.hovered_table != prev_table
+                    || state.hovered_link != prev_link
+                    || (state.hovered_code_block, state.hovered_copy_btn) != prev_code
+                {
                     shell.request_redraw();
                 }
             }
@@ -1511,6 +1554,14 @@ impl<'a> DocWidget<'a> {
                     return;
                 };
                 if !viewport.contains(cursor.position().unwrap_or(Point::ORIGIN)) {
+                    return;
+                }
+                if let Some((index, text)) = code_copy_target(state, &self.doc) {
+                    shell.capture_event();
+                    shell.publish((self.on_action)(DocAction::CopyCode(text)));
+                    let now = Instant::now();
+                    state.copied_code_block = Some((index, now));
+                    shell.request_redraw();
                     return;
                 }
                 state.focused = true;
@@ -2696,6 +2747,75 @@ fn draw_active_block_cue(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_code_copy_button(
+    renderer: &mut iced::Renderer,
+    rect: Rectangle,
+    pal: Palette,
+    copied: bool,
+    hovered: bool,
+    viewport: &Rectangle,
+) {
+    use iced::advanced::svg::{Renderer as _, Svg};
+    use iced::advanced::Renderer as _;
+    let button = code_button_rect(rect);
+    let clip = button.intersection(viewport).unwrap_or(button);
+    renderer.fill_quad(
+        renderer::Quad {
+            bounds: button,
+            border: Border {
+                color: if hovered {
+                    pal.border_strong
+                } else {
+                    pal.border_subtle
+                },
+                width: 1.0,
+                radius: RADIUS_SM.into(),
+            },
+            snap: true,
+            ..Default::default()
+        },
+        if hovered { pal.bg_hover } else { pal.bg_surface },
+    );
+    let fg = if copied {
+        pal.accent
+    } else if hovered {
+        pal.text_primary
+    } else {
+        pal.text_secondary
+    };
+    let icon = if copied {
+        crate::ui::icons::check()
+    } else {
+        crate::ui::icons::copy()
+    };
+    renderer.draw_svg(
+        Svg::new(icon).color(fg),
+        Rectangle::new(
+            Point::new(button.x + 9.0, button.y + 5.0),
+            Size::new(14.0, 14.0),
+        ),
+        clip,
+    );
+    use iced::advanced::text::Renderer as _;
+    renderer.fill_text(
+        iced::advanced::Text {
+            content: String::from(if copied { "已复制" } else { "复制" }),
+            bounds: Size::new(CODE_BTN_W - 34.0, button.height),
+            size: iced::Pixels(11.5),
+            line_height: LineHeight::Relative(1.2),
+            font: crate::theme::ui_font(),
+            align_x: TextAlignment::Left,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: Shaping::Auto,
+            wrapping: Wrapping::None,
+        },
+        Point::new(button.x + 29.0, button.y + 5.0),
+        fg,
+        clip,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_block_chrome(
     renderer: &mut iced::Renderer,
     block: &Block,
@@ -2705,6 +2825,7 @@ fn draw_block_chrome(
     mono_font: Font,
     base_size: f32,
     viewport: &Rectangle,
+    code_ui: Option<(bool, bool)>,
 ) {
     use iced::advanced::Renderer as _;
     match &block.kind {
@@ -2722,7 +2843,9 @@ fn draw_block_chrome(
                 },
                 pal.bg_code,
             );
-            if !lang.is_empty() || active_edit {
+            if let Some((copied, hovered)) = code_ui {
+                draw_code_copy_button(renderer, rect, pal, copied, hovered, viewport);
+            } else if !lang.is_empty() || active_edit {
                 let tag = if lang.is_empty() { "code" } else { lang.as_str() };
                 let tag_size = (base_size * 0.72).clamp(10.0, 12.0);
                 use iced::advanced::text::Renderer as _;
@@ -3717,6 +3840,79 @@ fn hit_checkbox(
     None
 }
 
+fn code_button_rect(block_rect: Rectangle) -> Rectangle {
+    Rectangle::new(
+        Point::new(
+            block_rect.x + block_rect.width - 10.0 - CODE_BTN_W,
+            block_rect.y + 6.0,
+        ),
+        Size::new(CODE_BTN_W, CODE_BTN_H),
+    )
+}
+
+fn code_copy_state(state: &DocWidgetState, now: Instant) -> Option<usize> {
+    let (index, at) = state.copied_code_block?;
+    (now < at + CODE_COPY_TTL).then_some(index)
+}
+
+pub fn code_plain_text(block: &Block) -> String {
+    block.plain.trim_end_matches(['\n', '\r']).to_string()
+}
+
+fn code_block_rect(state: &DocWidgetState, index: usize, width: f32) -> Option<Rectangle> {
+    let top = *state.prefix_ys.get(index)?;
+    let height = state.blocks.get(index)?.height;
+    Some(Rectangle::new(
+        Point::new(0.0, top),
+        Size::new(width, height),
+    ))
+}
+
+fn code_block_at(state: &DocWidgetState, doc: &Doc, local: Point, width: f32) -> Option<usize> {
+    if local.x < 0.0 || local.x > width {
+        return None;
+    }
+    for index in state.block_range_for_y(local.y, local.y + 0.25) {
+        let Some(block) = doc.blocks.get(index) else {
+            continue;
+        };
+        if !matches!(block.kind, BlockKind::Code { .. }) {
+            continue;
+        }
+        let Some(rect) = code_block_rect(state, index, width) else {
+            continue;
+        };
+        if local.y >= rect.y && local.y <= rect.y + rect.height {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn code_pointer_hit(
+    state: &DocWidgetState,
+    doc: &Doc,
+    local: Point,
+    width: f32,
+) -> Option<(usize, bool)> {
+    let index = code_block_at(state, doc, local, width)?;
+    let rect = code_block_rect(state, index, width)?;
+    Some((index, code_button_rect(rect).contains(local)))
+}
+
+fn code_copy_target(state: &DocWidgetState, doc: &Doc) -> Option<(usize, String)> {
+    if !state.hovered_copy_btn {
+        return None;
+    }
+    let index = state.hovered_code_block?;
+    let block = doc.blocks.get(index)?;
+    if !matches!(block.kind, BlockKind::Code { .. }) {
+        return None;
+    }
+    let text = code_plain_text(block);
+    (!text.is_empty()).then_some((index, text))
+}
+
 fn hit_link_at(state: &DocWidgetState, local: Point) -> Option<(UnitId, usize)> {
     let idx = state
         .prefix_ys
@@ -4199,5 +4395,108 @@ mod tests {
         };
         state.sync(&w2);
         assert_eq!(state.blocks[0].measured_width, 0.0);
+    }
+
+    fn state_with_heights(heights: &[f32]) -> DocWidgetState {
+        let mut state = DocWidgetState::default();
+        state.blocks = heights
+            .iter()
+            .enumerate()
+            .map(|(index, height)| CachedBlock {
+                id: iced::widget::Id::new(
+                    Box::leak(format!("b{index}").into_boxed_str()) as &'static str,
+                ),
+                height: *height,
+                measured_width: 700.0,
+                material: None,
+                shaped_has_preedit: false,
+            })
+            .collect();
+        state.recompute_prefixes();
+        state
+    }
+
+    #[test]
+    fn code_copy_text_drops_fences_and_language() {
+        let doc = doc::parse(
+            "# 标题\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n正文",
+            None,
+        );
+        let code = doc.blocks.iter().find(|block| matches!(block.kind, BlockKind::Code { .. }));
+        let text = code_plain_text(code.expect("code block"));
+        assert_eq!(text, "fn main() {\n    println!(\"hi\");\n}");
+        assert!(!text.contains("```"));
+        assert!(!text.starts_with("rust"));
+    }
+
+    #[test]
+    fn code_button_rect_anchors_top_right() {
+        let block = Rectangle::new(Point::new(40.0, 120.0), Size::new(700.0, 200.0));
+        let button = code_button_rect(block);
+        assert_eq!(button.height, CODE_BTN_H);
+        assert_eq!(button.width, CODE_BTN_W);
+        assert_eq!(button.x + button.width, 40.0 + 700.0 - 10.0);
+        assert_eq!(button.y, 126.0);
+        assert!(button.contains(Point::new(button.x + 4.0, button.y + 4.0)));
+        assert!(!button.contains(Point::new(button.x - 6.0, button.y + 4.0)));
+    }
+
+    #[test]
+    fn code_pointer_hit_separates_block_and_button() {
+        let doc = doc::parse("# 标题\n\n```rust\nfn main() {}\n```\n\n正文", None);
+        let state = state_with_heights(&[40.0, 120.0, 40.0]);
+        let width = 700.0;
+        let code_top = state.prefix_ys[1];
+        let block_rect = Rectangle::new(Point::new(0.0, code_top), Size::new(width, 120.0));
+        let button = code_button_rect(block_rect);
+
+        let on_button = Point::new(button.x + 6.0, button.y + 6.0);
+        assert_eq!(
+            code_pointer_hit(&state, &doc, on_button, width),
+            Some((1, true))
+        );
+
+        let in_block = Point::new(60.0, code_top + 100.0);
+        assert_eq!(
+            code_pointer_hit(&state, &doc, in_block, width),
+            Some((1, false))
+        );
+
+        let paragraph = Point::new(60.0, state.prefix_ys[2] + 8.0);
+        assert_eq!(code_pointer_hit(&state, &doc, paragraph, width), None);
+        assert_eq!(code_pointer_hit(&state, &doc, Point::new(900.0, code_top + 4.0), width), None);
+    }
+
+    #[test]
+    fn copy_target_requires_button_hover() {
+        let doc = doc::parse("# 标题\n\n```rust\nfn main() {}\n```\n\n正文", None);
+        let mut state = state_with_heights(&[40.0, 120.0, 40.0]);
+        state.hovered_code_block = Some(1);
+        state.hovered_copy_btn = false;
+        assert_eq!(code_copy_target(&state, &doc), None);
+
+        state.hovered_copy_btn = true;
+        assert_eq!(
+            code_copy_target(&state, &doc),
+            Some((1, String::from("fn main() {}")))
+        );
+
+        state.hovered_code_block = Some(2);
+        assert_eq!(code_copy_target(&state, &doc), None);
+    }
+
+    #[test]
+    fn copied_state_expires_after_ttl() {
+        let mut state = DocWidgetState::default();
+        let start = Instant::now();
+        state.copied_code_block = Some((2, start));
+        assert_eq!(
+            code_copy_state(&state, start + Duration::from_millis(100)),
+            Some(2)
+        );
+        assert_eq!(
+            code_copy_state(&state, start + CODE_COPY_TTL + Duration::from_millis(1)),
+            None
+        );
     }
 }
