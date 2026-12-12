@@ -283,7 +283,7 @@ impl BlockContent {
 #[derive(Clone, Copy)]
 enum DragMode {
     Char,
-    Word(usize, usize),
+    Word,
     Block(usize),
 }
 
@@ -331,6 +331,10 @@ pub struct DocWidgetState {
     read_caret: Option<DocPos>,
     read_anchor: Option<DocPos>,
     dragging: Option<DragMode>,
+    drag_cursor: Option<Point>,
+    drag_origin: Option<Point>,
+    drag_moved: bool,
+    drag_tick_at: Option<Instant>,
     last_click: Option<ClickRecord>,
     modifiers: keyboard::Modifiers,
     focused: bool,
@@ -378,6 +382,29 @@ impl DocWidgetState {
             .saturating_sub(1)
             .min(self.blocks.len() - 1)
     }
+
+    fn cancel_drag(&mut self) {
+        self.dragging = None;
+        self.drag_cursor = None;
+        self.drag_origin = None;
+        self.drag_moved = false;
+        self.drag_tick_at = None;
+    }
+
+    fn materialize_local(&mut self, widget: &DocWidget<'_>, local_y: f32, local_top: f32) {
+        let range = self.block_range_for_y(local_y, local_y + 0.5);
+        let Some(index) = (range.start < range.end).then_some(range.start) else {
+            return;
+        };
+        let needs = self
+            .blocks
+            .get(index)
+            .map(|block| block.material.is_none())
+            .unwrap_or(false);
+        if needs {
+            self.materialize_range(widget, index..index + 1, local_top, false);
+        }
+    }
 }
 
 impl Default for DocWidgetState {
@@ -407,6 +434,10 @@ impl Default for DocWidgetState {
             read_caret: None,
             read_anchor: None,
             dragging: None,
+            drag_cursor: None,
+            drag_origin: None,
+            drag_moved: false,
+            drag_tick_at: None,
             last_click: None,
             modifiers: keyboard::Modifiers::default(),
             focused: true,
@@ -976,6 +1007,16 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
             shell.publish((self.on_action)(DocAction::RequestImages(requests)));
         }
 
+        if matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            })
+        ) {
+            state.cancel_drag();
+        }
+
         match event {
             Event::Window(window::Event::Focused) => {
                 state.window_focused = true;
@@ -984,9 +1025,34 @@ impl Widget<crate::app::Message, iced::Theme, iced::Renderer> for DocWidget<'_> 
             }
             Event::Window(window::Event::Unfocused) => {
                 state.window_focused = false;
+                state.cancel_drag();
                 shell.request_redraw();
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
+                if state.dragging.is_some() && state.drag_moved {
+                    if let Some(pos) = state.drag_cursor {
+                        let velocity = autoscroll_velocity(pos.y, viewport);
+                        let local_top = (viewport.y - bounds.y).max(0.0);
+                        let max_top = (state.total_height - viewport.height).max(0.0);
+                        let dt = state
+                            .drag_tick_at
+                            .map(|at| now.saturating_duration_since(at).as_secs_f32())
+                            .unwrap_or(0.016);
+                        if let Some(dy) = autoscroll_step(velocity, dt, local_top, max_top) {
+                            shell.publish((self.on_action)(DocAction::AdjustScrollY(dy)));
+                            let cursor_y =
+                                pos.y.clamp(viewport.y, viewport.y + viewport.height - 1.0);
+                            let local_y = (local_top + dy) + (cursor_y - viewport.y);
+                            let local = Point::new(pos.x - bounds.x, local_y);
+                            state.materialize_local(self, local_y, local_top);
+                            self.extend_drag(state, local, shell);
+                            state.drag_tick_at = Some(*now);
+                            shell.request_redraw_at(*now + Duration::from_millis(16));
+                        } else if state.drag_tick_at.take().is_some() {
+                            shell.request_redraw();
+                        }
+                    }
+                }
                 if let Some((_, at)) = state.copied_code_block {
                     let deadline = at + CODE_COPY_TTL;
                     if *now >= deadline {
@@ -1491,25 +1557,17 @@ impl<'a> DocWidget<'a> {
 
                 if let Some(drag_mode) = state.dragging {
                     if let Some(pos) = cursor.position() {
-                        let local = Point::new(pos.x - bounds.x, pos.y - bounds.y);
-                        if let Some(hit_pos) = hit_doc_pos(state, self, local) {
-                            match drag_mode {
-                                DragMode::Char => {
-                                    self.set_selection(state, hit_pos, true, shell);
-                                }
-                                DragMode::Word(w_start_block, w_cell) => {
-                                    let _ = (w_start_block, w_cell);
-                                    self.set_selection(state, hit_pos, true, shell);
-                                }
-                                DragMode::Block(b_idx) => {
-                                    let target = if hit_pos.block >= b_idx {
-                                        editor::end_of_block_pos(&self.doc, hit_pos.block)
-                                    } else {
-                                        DocPos::new(hit_pos.block, 0, 0)
-                                    };
-                                    self.set_selection(state, target, true, shell);
-                                }
+                        if let Some(origin) = state.drag_origin {
+                            if (pos.x - origin.x).abs() + (pos.y - origin.y).abs() >= 2.0 {
+                                state.drag_moved = true;
                             }
+                        }
+                        state.drag_cursor = Some(pos);
+                        let local = Point::new(pos.x - bounds.x, pos.y - bounds.y);
+                        let _ = drag_mode;
+                        self.extend_drag(state, local, shell);
+                        if state.drag_moved && autoscroll_velocity(pos.y, viewport) != 0.0 {
+                            shell.request_redraw();
                         }
                     }
                     return;
@@ -1624,6 +1682,9 @@ impl<'a> DocWidget<'a> {
                 }
 
                 if let Some(hit) = hit_doc_pos(state, self, local) {
+                    state.drag_origin = cursor.position();
+                    state.drag_moved = false;
+                    state.drag_tick_at = None;
                     match click_count {
                         1 => {
                             let extend = state.modifiers.shift();
@@ -1633,7 +1694,7 @@ impl<'a> DocWidget<'a> {
                         2 => {
                             let (ws, we) = word_bounds_at(&self.doc, hit);
                             self.set_exact_selection(state, Some(ws), we, shell);
-                            state.dragging = Some(DragMode::Word(hit.block, hit.cell));
+                            state.dragging = Some(DragMode::Word);
                         }
                         _ => {
                             let bs = DocPos::new(hit.block, hit.cell, 0);
@@ -1650,11 +1711,37 @@ impl<'a> DocWidget<'a> {
                 }
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
-                if state.table_drag.take().is_some() || state.dragging.take().is_some() {
+                let had_drag = state.dragging.is_some();
+                state.cancel_drag();
+                if state.table_drag.take().is_some() || had_drag {
                     shell.capture_event();
                 }
             }
             _ => {}
+        }
+    }
+
+    fn extend_drag(
+        &self,
+        state: &mut DocWidgetState,
+        local: Point,
+        shell: &mut Shell<'_, crate::app::Message>,
+    ) {
+        let Some(hit_pos) = hit_doc_pos(state, self, local) else {
+            return;
+        };
+        match state.dragging {
+            Some(DragMode::Char) => self.set_selection(state, hit_pos, true, shell),
+            Some(DragMode::Word) => self.set_selection(state, hit_pos, true, shell),
+            Some(DragMode::Block(block)) => {
+                let target = if hit_pos.block >= block {
+                    editor::end_of_block_pos(&self.doc, hit_pos.block)
+                } else {
+                    DocPos::new(hit_pos.block, 0, 0)
+                };
+                self.set_selection(state, target, true, shell);
+            }
+            None => {}
         }
     }
 
@@ -3840,6 +3927,58 @@ fn hit_checkbox(
     None
 }
 
+const AUTOSCROLL_ZONE: f32 = 32.0;
+const AUTOSCROLL_REACH: f32 = 128.0;
+const AUTOSCROLL_INNER_MIN: f32 = 120.0;
+const AUTOSCROLL_INNER_MAX: f32 = 450.0;
+const AUTOSCROLL_OUTER_MAX: f32 = 2200.0;
+const AUTOSCROLL_CAP: f32 = 2400.0;
+const AUTOSCROLL_DT_MAX: f32 = 0.05;
+
+fn autoscroll_velocity(cursor_y: f32, viewport: &Rectangle) -> f32 {
+    let top = viewport.y;
+    let bottom = viewport.y + viewport.height;
+    if cursor_y < top {
+        let t = ((top - cursor_y) / AUTOSCROLL_REACH).min(1.0);
+        -(AUTOSCROLL_INNER_MAX
+            + (AUTOSCROLL_OUTER_MAX - AUTOSCROLL_INNER_MAX) * t * t)
+            .min(AUTOSCROLL_CAP)
+    } else if cursor_y > bottom {
+        let t = ((cursor_y - bottom) / AUTOSCROLL_REACH).min(1.0);
+        (AUTOSCROLL_INNER_MAX + (AUTOSCROLL_OUTER_MAX - AUTOSCROLL_INNER_MAX) * t * t)
+            .min(AUTOSCROLL_CAP)
+    } else if cursor_y <= top + AUTOSCROLL_ZONE {
+        let t = (top + AUTOSCROLL_ZONE - cursor_y) / AUTOSCROLL_ZONE;
+        -(AUTOSCROLL_INNER_MIN + (AUTOSCROLL_INNER_MAX - AUTOSCROLL_INNER_MIN) * t)
+    } else if cursor_y >= bottom - AUTOSCROLL_ZONE {
+        let t = (cursor_y - (bottom - AUTOSCROLL_ZONE)) / AUTOSCROLL_ZONE;
+        AUTOSCROLL_INNER_MIN + (AUTOSCROLL_INNER_MAX - AUTOSCROLL_INNER_MIN) * t
+    } else {
+        0.0
+    }
+}
+
+fn autoscroll_step(velocity: f32, dt: f32, local_top: f32, max_top: f32) -> Option<f32> {
+    if velocity == 0.0 {
+        return None;
+    }
+    let dt = dt.clamp(0.0, AUTOSCROLL_DT_MAX);
+    let mut dy = velocity * dt;
+    if dy < 0.0 {
+        if local_top <= 0.5 {
+            return None;
+        }
+        dy = dy.max(-local_top);
+    } else {
+        let remaining = max_top - local_top;
+        if remaining <= 0.5 {
+            return None;
+        }
+        dy = dy.min(remaining);
+    }
+    (dy.abs() > 0.01).then_some(dy)
+}
+
 fn code_button_rect(block_rect: Rectangle) -> Rectangle {
     Rectangle::new(
         Point::new(
@@ -4465,6 +4604,69 @@ mod tests {
         let paragraph = Point::new(60.0, state.prefix_ys[2] + 8.0);
         assert_eq!(code_pointer_hit(&state, &doc, paragraph, width), None);
         assert_eq!(code_pointer_hit(&state, &doc, Point::new(900.0, code_top + 4.0), width), None);
+    }
+
+    #[test]
+    fn autoscroll_velocity_curve() {
+        let viewport = Rectangle::new(Point::new(100.0, 200.0), Size::new(800.0, 600.0));
+        assert_eq!(autoscroll_velocity(500.0, &viewport), 0.0);
+        assert_eq!(autoscroll_velocity(600.0, &viewport), 0.0);
+
+        let near_top = autoscroll_velocity(201.0, &viewport);
+        let near_bottom = autoscroll_velocity(799.0, &viewport);
+        assert!(near_top < -430.0 && near_top >= -450.0);
+        assert!(near_bottom > 430.0 && near_bottom <= 450.0);
+
+        let inner_top = autoscroll_velocity(232.0, &viewport);
+        let inner_bottom = autoscroll_velocity(768.0, &viewport);
+        assert!((inner_top + 120.0).abs() < 0.01);
+        assert!((inner_bottom - 120.0).abs() < 0.01);
+
+        let just_out = autoscroll_velocity(801.0, &viewport);
+        assert!((just_out - 450.0).abs() < 2.0);
+        let far_out = autoscroll_velocity(928.0, &viewport);
+        assert!((far_out - 2200.0).abs() < 1.0);
+        let beyond = autoscroll_velocity(1400.0, &viewport);
+        assert!((beyond - 2200.0).abs() < 1.0);
+
+        let above_outer = autoscroll_velocity(100.0, &viewport);
+        assert!(above_outer < 0.0 && above_outer.abs() <= 2200.0);
+    }
+
+    #[test]
+    fn autoscroll_step_stops_at_bounds() {
+        assert_eq!(autoscroll_step(0.0, 0.016, 100.0, 5000.0), None);
+        assert_eq!(autoscroll_step(-500.0, 0.016, 0.0, 5000.0), None);
+        assert_eq!(autoscroll_step(500.0, 0.016, 5000.0, 5000.0), None);
+        assert_eq!(autoscroll_step(500.0, 0.016, 5200.0, 5000.0), None);
+
+        let clamped_top = autoscroll_step(-500.0, 0.016, 3.0, 5000.0).expect("clamped");
+        assert!((clamped_top + 3.0).abs() < 0.001);
+
+        let clamped_bottom = autoscroll_step(500.0, 0.016, 4995.0, 5000.0).expect("clamped");
+        assert!((clamped_bottom - 5.0).abs() < 0.001);
+
+        let normal = autoscroll_step(120.0, 0.016, 1000.0, 5000.0).expect("normal");
+        assert!((normal - 1.92).abs() < 0.01);
+
+        let clamped_dt = autoscroll_step(450.0, 1.0, 0.0, 5000.0).expect("dt clamp");
+        assert!((clamped_dt - 22.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn cancel_drag_clears_transient_state() {
+        let mut state = DocWidgetState::default();
+        state.dragging = Some(DragMode::Char);
+        state.drag_cursor = Some(Point::new(10.0, 20.0));
+        state.drag_origin = Some(Point::new(5.0, 6.0));
+        state.drag_moved = true;
+        state.drag_tick_at = Some(Instant::now());
+        state.cancel_drag();
+        assert!(state.dragging.is_none());
+        assert!(state.drag_cursor.is_none());
+        assert!(state.drag_origin.is_none());
+        assert!(!state.drag_moved);
+        assert!(state.drag_tick_at.is_none());
     }
 
     #[test]
