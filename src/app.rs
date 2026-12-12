@@ -45,6 +45,7 @@ pub enum Message {
     FontDec,
     CycleBodyFont(i8),
     CycleCodeFont(i8),
+    DragAutoScrollTick,
     ToggleSidebar,
     ToggleSettings,
     ToggleEdit,
@@ -159,6 +160,29 @@ pub struct App {
     start: Instant,
     probe: Option<PathBuf>,
     renders: Arc<AtomicU32>,
+    doc_drag: Option<DragScroll>,
+    drag_cancel_rev: u64,
+    drag_extend: Option<DragExtend>,
+    drag_extend_rev: u64,
+    drag_tick_at: Option<Instant>,
+    window_hwnd: Option<isize>,
+}
+
+#[derive(Clone, Copy)]
+struct DragScroll {
+    vp_top: f32,
+    vp_bottom: f32,
+    max_y: f32,
+    last_x: f32,
+    last_y: f32,
+}
+
+#[derive(Clone, Copy)]
+struct DragExtend {
+    rev: u64,
+    win_x: f32,
+    win_y: f32,
+    target_y: f32,
 }
 
 impl App {
@@ -278,6 +302,12 @@ impl App {
             start,
             probe,
             renders: Arc::new(AtomicU32::new(0)),
+            doc_drag: None,
+            drag_cancel_rev: 0,
+            drag_extend: None,
+            drag_extend_rev: 0,
+            drag_tick_at: None,
+            window_hwnd: None,
         };
 
         let task = if initial_ratio > 0.001 {
@@ -327,6 +357,9 @@ impl App {
         if crate::prof::on() {
             subscriptions.push(iced::window::frames().map(Message::ProfileFrame));
         }
+        if self.doc_drag.is_some() {
+            subscriptions.push(drag_tick_subscription());
+        }
         iced::Subscription::batch(subscriptions)
     }
 
@@ -367,6 +400,7 @@ impl App {
                 self.cycle_code_font(step);
                 self.after_metrics_change()
             }
+            Message::DragAutoScrollTick => self.drag_autoscroll_tick(),
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 self.offsets.clear();
@@ -876,6 +910,29 @@ impl App {
             }
             DocAction::FollowLink(link) => self.follow_link(link),
             DocAction::CopyCode(text) => iced::clipboard::write(text),
+            DocAction::DragState {
+                active,
+                vp_top,
+                vp_bottom,
+                max_y,
+                win_x,
+                win_y,
+            } => {
+                if active {
+                    self.doc_drag = Some(DragScroll {
+                        vp_top,
+                        vp_bottom,
+                        max_y,
+                        last_x: win_x,
+                        last_y: win_y,
+                    });
+                    self.drag_tick_at = Some(Instant::now());
+                } else {
+                    self.doc_drag = None;
+                    self.drag_tick_at = None;
+                }
+                Task::none()
+            }
             DocAction::ScrollToY(y) => offsets::scroll_to_y(y),
             DocAction::RequestImages(requests) => {
                 let jobs: Vec<crate::images::ImageJob> = requests
@@ -1212,6 +1269,69 @@ impl App {
             step,
         );
         self.apply_fonts(self.body_font.clone(), next);
+    }
+
+    fn drag_autoscroll_tick(&mut self) -> Task<Message> {
+        let Some(last) = self.doc_drag else {
+            return Task::none();
+        };
+        if !crate::win::primary_mouse_down() {
+            self.doc_drag = None;
+            self.drag_tick_at = None;
+            self.drag_cancel_rev += 1;
+            return Task::none();
+        }
+        let hwnd = match self.window_hwnd.or_else(|| {
+            let found = crate::win::find_main_window();
+            self.window_hwnd = found;
+            found
+        }) {
+            Some(hwnd) => hwnd,
+            None => return Task::none(),
+        };
+        let (win_x, win_y) = crate::win::cursor_client_logical(hwnd, self.window_size.width)
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+            .unwrap_or((last.last_x, last.last_y));
+        let now = Instant::now();
+        let dt = self
+            .drag_tick_at
+            .map(|at| now.saturating_duration_since(at).as_secs_f32())
+            .unwrap_or(0.016);
+        self.drag_tick_at = Some(now);
+        if let Some(drag) = self.doc_drag.as_mut() {
+            drag.last_x = win_x;
+            drag.last_y = win_y;
+        }
+        let velocity = autoscroll_velocity(win_y, last.vp_top, last.vp_bottom);
+        let (current, max) = self.live_scroll_bounds();
+        let Some(target) = autoscroll_target(velocity, dt, current, max) else {
+            return Task::none();
+        };
+        self.anim_current = target;
+        self.scroll_ratio = if max > 0.0 { target / max } else { 0.0 };
+        self.drag_extend_rev += 1;
+        self.drag_extend = Some(DragExtend {
+            rev: self.drag_extend_rev,
+            win_x,
+            win_y,
+            target_y: target,
+        });
+        crate::prof::mark(
+            "autoscroll",
+            &format!("y={target:.0} v={velocity:.0} dt={dt:.3}"),
+        );
+        offsets::scroll_to_y(target)
+    }
+
+    fn live_scroll_bounds(&self) -> (f32, f32) {
+        match self.viewport {
+            Some(viewport) => {
+                let max = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);
+                let current = viewport.absolute_offset().y.clamp(0.0, max);
+                (current, max)
+            }
+            None => (self.anim_current.max(0.0), self.doc_drag.map(|drag| drag.max_y).unwrap_or(0.0)),
+        }
     }
 
     fn apply_fonts(&mut self, body: Option<String>, code: Option<String>) {
@@ -1830,6 +1950,10 @@ impl App {
             body_font: self.body_face(t),
             mono_font: self.code_face(t),
             fonts_rev: self.fonts_rev,
+            drag_extend: self
+                .drag_extend
+                .map(|extend| (extend.rev, extend.win_x, extend.win_y, extend.target_y)),
+            drag_cancel_rev: self.drag_cancel_rev,
             size: t.size * self.font_scale,
             line: t.line,
             content_width: width,
@@ -2546,6 +2670,56 @@ fn effective_max_width(width_mode: usize, theme_width: f32) -> f32 {
     }
 }
 
+const AUTOSCROLL_ZONE: f32 = 36.0;
+const AUTOSCROLL_REACH: f32 = 160.0;
+const AUTOSCROLL_INNER_MIN: f32 = 180.0;
+const AUTOSCROLL_INNER_MAX: f32 = 520.0;
+const AUTOSCROLL_OUTER_MAX: f32 = 2800.0;
+const AUTOSCROLL_CAP: f32 = 3200.0;
+const AUTOSCROLL_DT_MAX: f32 = 0.05;
+
+fn autoscroll_velocity(win_y: f32, vp_top: f32, vp_bottom: f32) -> f32 {
+    if win_y < vp_top {
+        let t = ((vp_top - win_y) / AUTOSCROLL_REACH).min(1.0);
+        -(AUTOSCROLL_INNER_MAX + (AUTOSCROLL_OUTER_MAX - AUTOSCROLL_INNER_MAX) * t * t)
+            .min(AUTOSCROLL_CAP)
+    } else if win_y > vp_bottom {
+        let t = ((win_y - vp_bottom) / AUTOSCROLL_REACH).min(1.0);
+        (AUTOSCROLL_INNER_MAX + (AUTOSCROLL_OUTER_MAX - AUTOSCROLL_INNER_MAX) * t * t)
+            .min(AUTOSCROLL_CAP)
+    } else if win_y <= vp_top + AUTOSCROLL_ZONE {
+        let t = (vp_top + AUTOSCROLL_ZONE - win_y) / AUTOSCROLL_ZONE;
+        -(AUTOSCROLL_INNER_MIN + (AUTOSCROLL_INNER_MAX - AUTOSCROLL_INNER_MIN) * t)
+    } else if win_y >= vp_bottom - AUTOSCROLL_ZONE {
+        let t = (win_y - (vp_bottom - AUTOSCROLL_ZONE)) / AUTOSCROLL_ZONE;
+        AUTOSCROLL_INNER_MIN + (AUTOSCROLL_INNER_MAX - AUTOSCROLL_INNER_MIN) * t
+    } else {
+        0.0
+    }
+}
+
+fn autoscroll_target(velocity: f32, dt: f32, current: f32, max: f32) -> Option<f32> {
+    if velocity == 0.0 || max <= 0.5 {
+        return None;
+    }
+    let dy = velocity * dt.clamp(0.0, AUTOSCROLL_DT_MAX);
+    let target = (current + dy).clamp(0.0, max);
+    ((target - current).abs() > 0.25).then_some(target)
+}
+
+fn drag_tick_subscription() -> iced::Subscription<Message> {
+    iced::Subscription::run(|| {
+        iced::stream::channel(8, |mut sender: iced::futures::channel::mpsc::Sender<Message>| async move {
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                if sender.try_send(Message::DragAutoScrollTick).is_err() {
+                    break;
+                }
+            });
+            std::future::pending::<()>().await;
+        })
+    })
+}
 fn custom_face(name: Option<&str>) -> Option<iced::Font> {
     let name = name.filter(|value| !value.is_empty())?;
     Some(crate::fonts::font(
@@ -2947,6 +3121,56 @@ mod tests {
         assert!(app.content_width(760.0) >= MIN_CONTENT);
     }
 
+    #[test]
+    fn autoscroll_velocity_curve() {
+        let top = 50.0;
+        let bottom = 900.0;
+        assert_eq!(autoscroll_velocity(400.0, top, bottom), 0.0);
+        assert_eq!(autoscroll_velocity(top + AUTOSCROLL_ZONE + 1.0, top, bottom), 0.0);
+
+        let inner_top = autoscroll_velocity(top + AUTOSCROLL_ZONE, top, bottom);
+        let inner_bottom = autoscroll_velocity(bottom - AUTOSCROLL_ZONE, top, bottom);
+        assert!((inner_top + AUTOSCROLL_INNER_MIN).abs() < 0.01);
+        assert!((inner_bottom - AUTOSCROLL_INNER_MIN).abs() < 0.01);
+
+        let near_top = autoscroll_velocity(top + 1.0, top, bottom);
+        let near_bottom = autoscroll_velocity(bottom - 1.0, top, bottom);
+        assert!(near_top < -500.0 && near_top >= -AUTOSCROLL_INNER_MAX);
+        assert!(near_bottom > 500.0 && near_bottom <= AUTOSCROLL_INNER_MAX);
+
+        let just_out = autoscroll_velocity(bottom + 1.0, top, bottom);
+        assert!((just_out - AUTOSCROLL_INNER_MAX).abs() < 3.0);
+
+        let far_out = autoscroll_velocity(bottom + AUTOSCROLL_REACH, top, bottom);
+        assert!((far_out - AUTOSCROLL_OUTER_MAX).abs() < 1.0);
+        let beyond = autoscroll_velocity(bottom + AUTOSCROLL_REACH * 3.0, top, bottom);
+        assert!((beyond - AUTOSCROLL_OUTER_MAX).abs() < 1.0);
+
+        let above = autoscroll_velocity(top - AUTOSCROLL_REACH, top, bottom);
+        assert!((above + AUTOSCROLL_OUTER_MAX).abs() < 1.0);
+        assert!(AUTOSCROLL_OUTER_MAX < AUTOSCROLL_CAP);
+    }
+
+    #[test]
+    fn autoscroll_target_clamps_and_stops_at_bounds() {
+        assert_eq!(autoscroll_target(0.0, 0.016, 100.0, 5000.0), None);
+        assert_eq!(autoscroll_target(500.0, 0.016, 5000.0, 5000.0), None);
+        assert_eq!(autoscroll_target(-500.0, 0.016, 0.0, 5000.0), None);
+        assert_eq!(autoscroll_target(500.0, 0.016, 100.0, 0.0), None);
+
+        let down = autoscroll_target(AUTOSCROLL_INNER_MIN, 0.016, 1000.0, 5000.0).expect("down");
+        assert!((down - (1000.0 + AUTOSCROLL_INNER_MIN * 0.016)).abs() < 0.01);
+
+        let clamped_dt = autoscroll_target(1000.0, 1.0, 1000.0, 5000.0).expect("dt clamp");
+        assert!((clamped_dt - (1000.0 + 1000.0 * AUTOSCROLL_DT_MAX)).abs() < 0.01);
+
+        let clamped_bottom = autoscroll_target(3000.0, 0.05, 4900.0, 5000.0).expect("clamp");
+        assert!((clamped_bottom - 5000.0).abs() < 0.001);
+
+        let up = autoscroll_target(-AUTOSCROLL_INNER_MIN, 0.016, 50.0, 5000.0).expect("up");
+        assert!((up - (50.0 - AUTOSCROLL_INNER_MIN * 0.016)).abs() < 0.01);
+        assert_eq!(autoscroll_target(-AUTOSCROLL_INNER_MIN, 0.001, 0.1, 5000.0), None);
+    }
     #[test]
     fn scroll_adjust_ignores_stale_viewport_while_jump_is_in_flight() {
         assert_eq!(scroll_adjust_base(0.0, 26_961.0), 26_961.0);

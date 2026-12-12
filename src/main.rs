@@ -15,6 +15,7 @@ mod table;
 mod table_widget;
 mod theme;
 mod ui;
+mod win;
 
 use std::path::{Path, PathBuf};
 
