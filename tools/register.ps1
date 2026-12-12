@@ -48,7 +48,7 @@ Write-Output "app     $appKey"
 foreach ($ext in $Extensions) {
     & reg add "$classes\$ext\OpenWithProgids" /v $ProgId /t REG_NONE /d '' /f | Out-Null
 }
-foreach ($ext in @('.md', '.markdown')) {
+foreach ($ext in $Extensions) {
     & reg add "$classes\$ext" /ve /t REG_SZ /d $ProgId /f | Out-Null
 }
 Write-Output ("ext     " + (($Extensions | ForEach-Object { "$_ -> $ProgId" }) -join ', '))
