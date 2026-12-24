@@ -4,3 +4,5 @@ sudu.exe
 sudu_test.exe
 shots/
 *.tmp
+tools/embed_res.exe
+sudu_dev.exe
