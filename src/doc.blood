@@ -127,16 +127,7 @@ pub fn block_y(d: Doc, idx: u64, block_gap: f32) -> f32 {
     prefix_y(d, i) + i.to_f32() * block_gap
 }
 
-fn count_cstr_len(pool: [u8], off: u32) -> u32 {
-    if off >= pool.len().to_u32() { return 0u32 }
-    let n: u32 = 0
-    let i = off.to_u64()
-    while i < pool.len() && pool[i] != 0u8 {
-        n += 1u32
-        i += 1u64
-    }
-    n
-}
+
 
 pub fn count_words(s: str) -> u64 {
     let b: [u8] = s
@@ -299,15 +290,9 @@ fn is_number_str(s: str) -> bool {
     digits > 0u64
 }
 
-fn link_cstr(pool: [u8], off: u32) -> str {
-    if off == 0xFFFFFFFFu32 { return "" }
-    pool_str(pool, off, count_cstr_len(pool, off))
-}
 
-fn link_str(pool: [u8], off: u32, len: u32) -> str {
-    if off == 0xFFFFFFFFu32 { return "" }
-    pool_str(pool, off, len)
-}
+
+
 
 pub fn load(path: str) -> Doc needs { ffi.Native, std.sys.Fs } {
     let fsz: u64 = ffi.Native.file_size_bytes(path)
@@ -413,9 +398,13 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
     let braw: [u8] = bbuf
     let sraw: [u8] = sbuf
     let craw: [u8] = cbuf
-    let tpool: [u8] = tbuf
-    let lpool: [u8] = lbuf
+    let tpool = std.text.from_utf8_lossy(tbuf.view_of()).clone()
+    let lpool = std.text.from_utf8_lossy(lbuf.view_of()).clone()
 
+    let fresh_blocks = Vec.with_capacity<doc.Block>(info.block_count)
+    let fresh_heads = Vec.with_capacity<Heading>(32u64)
+    d.blocks = fresh_blocks
+    d.headings = fresh_heads
     let block_total = std.num.min(info.block_count, braw.len() / 64u64)
     for bi in 0..block_total {
         let bo = bi * 64u64
@@ -651,14 +640,33 @@ pub fn percent_decode(s: str) -> str {
     out_bytes.to_str() catch { std.Malformed { .. } => "" }
 }
 
-fn pool_str(pool: [u8], off: u32, len: u32) -> str {
+fn pool_str(pool: str, off: u32, len: u32) -> str {
     let s = off.to_u64()
-    let e = std.num.min((off.to_u64() + len.to_u64()), pool.len())
-    if s >= e { return "".clone() }
-    let owned: Vec<u8> = []
-    for i in s..e { owned.push(pool[i]) }
-    let st = std.text.from_utf8_lossy(owned.view_of())
-    st.clone()
+    let e = std.num.min(off.to_u64() + len.to_u64(), pool.len())
+    if s >= e || s > pool.len() { return "".clone() }
+    let s2 = pool.floor_char_boundary(s)
+    let e2 = pool.floor_char_boundary(e)
+    pool[s2..e2].clone()
+}
+
+fn count_cstr_len(pool: str, off: u32) -> u32 {
+    let mut_i = off.to_u64()
+    let total = pool.len()
+    while mut_i < total {
+        if pool.byte(mut_i) == 0u8 { break }
+        mut_i += 1u64
+    }
+    mut_i.to_u32() - off
+}
+
+fn link_cstr(pool: str, off: u32) -> str {
+    if off == 0xFFFFFFFFu32 { return "".clone() }
+    pool_str(pool, off, count_cstr_len(pool, off))
+}
+
+fn link_str(pool: str, off: u32, len: u32) -> str {
+    if off == 0xFFFFFFFFu32 { return "".clone() }
+    pool_str(pool, off, len)
 }
 
 pub fn prefix_y(d: Doc, idx_exclusive: u64) -> f32 {
@@ -935,7 +943,7 @@ fn slugify(text: str) -> str {
     t.clone()
 }
 
-fn spans_to_runs(sraw: [u8], span_idx: u32, span_cnt: u32, plain_text: str, lpool: [u8]) -> Vec<Run> {
+fn spans_to_runs(sraw: [u8], span_idx: u32, span_cnt: u32, plain_text: str, lpool: str) -> Vec<Run> {
     let runs: Vec<Run> = []
     if plain_text.is_empty() { return runs }
     let cur_off: u64 = 0

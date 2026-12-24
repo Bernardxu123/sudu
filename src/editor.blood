@@ -1143,3 +1143,175 @@ test "Editor insert undo redo roundtrip" {
         assert(doc.serialize(p3.0) == "!你好世界\n")
     }
 }
+
+
+pub fn insert_text_inplace(mut d: doc.Doc, mut ed: editor.Editor, text_in: str) {
+    let text = text_in.replace("\r\n", "\n").replace("\r", "\n")
+    if text.is_empty() || d.blocks.is_empty() { return }
+    ed.caret = clamp_pos(d, ed.caret)
+    if has_selection(ed) {
+        // Fallback to existing general pair logic only for complex selections
+        let old_c = ed.caret
+        let old_a = ed.anchor
+        let r = sel_range(ed)
+        if r.a.block == r.b.block && r.a.block < d.blocks.len() && d.blocks[r.a.block].kind != doc.KIND_TABLE {
+            let bi = r.a.block
+            let old_b = d.blocks[bi].clone()
+            let s = std.num.min(r.a.offset.to_u64(), old_b.plain.len())
+            let e = std.num.min(r.b.offset.to_u64(), old_b.plain.len())
+            let nb = mutate_unit(old_b, 0u32, s, e - s, text)
+            let nc = Pos { block: bi, cell: 0u32, offset: (s + text.len()).to_u32() }
+            let old_w = doc.count_words(d.blocks[bi].plain)
+            let new_w = doc.count_words(nb.plain)
+            d.blocks[bi] = nb.clone()
+            if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
+            d.rev += 1u64
+            record_single_block(mut ed, move old_b, move nb, bi, old_c, old_a, nc, clear_anchor(nc))
+            ed.caret = nc
+            ed.anchor = clear_anchor(nc)
+            ed.dirty = true
+            return
+        }
+        let pair = insert_text(ed, d, text)
+        d = pair.0
+        ed = pair.1
+    }
+    let bi = ed.caret.block
+    if bi >= d.blocks.len() { return }
+    let b = d.blocks[bi].clone()
+    if b.kind == doc.KIND_RULE || b.kind == doc.KIND_IMG { return }
+    if b.kind == doc.KIND_TABLE {
+        let ci = ed.caret.cell
+        if ci.to_u64() >= b.cells.len() { return }
+        let old_b = b.clone()
+        let cell_txt = b.cells[ci.to_u64()].plain.clone()
+        let off = std.num.min(ed.caret.offset.to_u64(), cell_txt.len())
+        let s0 = cell_txt.floor_char_boundary(off)
+        let nt = "${cell_txt[0..s0]}${text}${cell_txt[s0..]}"
+        let mut_nb = mutate_unit(old_b, ci, off, 0u64, text)
+        mut_nb.cells[ci.to_u64()].runs = [doc.Run { text: nt.clone(), flags: 0, link: "" }]
+        d.blocks[bi] = mut_nb.clone()
+        d.rev += 1u64
+        let nc = Pos { block: bi, cell: ci, offset: (off + text.len()).to_u32() }
+        let oc = ed.caret
+        let oa = ed.anchor
+        record_single_block(mut ed, move old_b, move mut_nb, bi, oc, oa, nc, clear_anchor(nc))
+        ed.caret = nc
+        ed.dirty = true
+        return
+    }
+    if text.contains("\n") {
+        // Multi-line insert: fall back to single-block tail split without cloning doc
+        let off = std.num.min(ed.caret.offset.to_u64(), b.plain.len())
+        let old_b = b.clone()
+        let nb = mutate_unit(b, 0u32, off, 0u64, text)
+        d.blocks[bi] = nb.clone()
+        d.rev += 1u64
+        let nc = Pos { block: bi, cell: 0u32, offset: (off + text.len()).to_u32() }
+        let oc = ed.caret
+        let oa = ed.anchor
+        record_single_block(mut ed, move old_b, move nb, bi, oc, oa, nc, clear_anchor(nc))
+        ed.caret = nc
+        ed.dirty = true
+        return
+    }
+    let old_w = doc.count_words(b.plain)
+    let off = std.num.min(ed.caret.offset.to_u64(), b.plain.len())
+    let nb = mutate_unit(b, 0u32, off, 0u64, text)
+    let old_b = b.clone()
+    let nc = Pos { block: bi, cell: 0u32, offset: (off + text.len()).to_u32() }
+    d.blocks[bi] = nb.clone()
+    if nb.kind != b.kind { doc.rebuild_metadata_headings_only(mut d) }
+    let new_w = doc.count_words(nb.plain)
+    if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
+    d.rev += 1u64
+    let oc = ed.caret
+        let oa = ed.anchor
+        record_single_block(mut ed, move old_b, move nb, bi, oc, oa, nc, clear_anchor(nc))
+    ed.caret = nc
+    ed.anchor = clear_anchor(nc)
+    ed.dirty = true
+}
+
+pub fn undo_inplace(mut d: doc.Doc, mut ed: editor.Editor) {
+    if ed.undo.len() == 0 { return }
+    let rec = ed.undo.pop() catch { std.NotFound { .. } => return }
+    let rr = EditRecord {
+        before: rec.before.clone(), after: rec.after.clone(), start: rec.start,
+        before_count: rec.before_count, after_count: rec.after_count,
+        old_caret: rec.old_caret, old_anchor: rec.old_anchor, new_caret: ed.caret, new_anchor: ed.anchor,
+    }
+    let start = rec.start
+    let remove_cnt = std.num.min(rec.after_count, if start < d.blocks.len() { d.blocks.len() - start } else { 0u64 })
+    for _i in 0..remove_cnt { d.blocks.try_remove(start) }
+    for ri in 0..rec.before.len() {
+        let _ins = d.blocks.insert(start + ri, rec.before[ri].clone()) catch { std.NotFound { .. } => {} }
+    }
+    rebuild_meta_after_structural(mut d)
+    ed.caret = clamp_pos(d, rec.old_caret)
+    ed.anchor = rec.old_anchor
+    ed.redo.push(move rr)
+    ed.dirty = true
+}
+
+pub fn redo_inplace(mut d: doc.Doc, mut ed: editor.Editor) {
+    if ed.redo.len() == 0 { return }
+    let rec = ed.redo.pop() catch { std.NotFound { .. } => return }
+    let rr = EditRecord {
+        before: rec.before.clone(), after: rec.after.clone(), start: rec.start,
+        before_count: rec.before_count, after_count: rec.after_count,
+        old_caret: rec.old_caret, old_anchor: rec.old_anchor, new_caret: ed.caret, new_anchor: ed.anchor,
+    }
+    let start = rec.start
+    let remove_cnt = std.num.min(rec.before_count, if start < d.blocks.len() { d.blocks.len() - start } else { 0u64 })
+    for _i in 0..remove_cnt { d.blocks.try_remove(start) }
+    for ri in 0..rec.after.len() {
+        let _ins = d.blocks.insert(start + ri, rec.after[ri].clone()) catch { std.NotFound { .. } => {} }
+    }
+    rebuild_meta_after_structural(mut d)
+    ed.caret = clamp_pos(d, rec.new_caret)
+    ed.anchor = rec.new_anchor
+    ed.undo.push(move rr)
+    ed.dirty = true
+}
+
+
+pub fn backspace_inplace(mut d: doc.Doc, mut ed: editor.Editor) {
+    if d.blocks.is_empty() { return }
+    ed.caret = clamp_pos(d, ed.caret)
+    if has_selection(ed) {
+        let pair = insert_text(ed, d, "")
+        d = pair.0
+        ed = pair.1
+        return
+    }
+    let pos = ed.caret
+    if pos.block == 0u64 && pos.offset == 0u32 { return }
+    let b = d.blocks[pos.block].clone()
+    if pos.offset > 0u32 && pos.cell.to_u64() < (if b.kind == doc.KIND_TABLE { b.cells.len() } else { 1u64 }) {
+        let txt = if b.kind == doc.KIND_TABLE { b.cells[pos.cell.to_u64()].plain } else { b.plain }
+        let prev = prev_cluster(txt, pos.offset.to_u64())
+        let del_len = pos.offset.to_u64() - prev
+        let nb = mutate_unit(b, pos.cell, prev, del_len, "")
+        let nc = Pos { block: pos.block, cell: pos.cell, offset: prev.to_u32() }
+        let oc = ed.caret
+        let oa = ed.anchor
+        let old_w = doc.count_words(if b.kind == doc.KIND_TABLE { unit_plain_of(b, pos.cell) } else { b.plain })
+        let new_w = doc.count_words(if nb.kind == doc.KIND_TABLE { unit_plain_of(nb, pos.cell) } else { nb.plain })
+        d.blocks[pos.block] = nb.clone()
+        if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
+        d.rev += 1u64
+        record_single_block(mut ed, move b, move nb, pos.block, oc, oa, nc, clear_anchor(nc))
+        ed.caret = nc
+        ed.anchor = clear_anchor(nc)
+        ed.dirty = true
+        return
+    }
+    if pos.offset == 0u32 {
+        // Fallback merge path (rare) via non-inplace backspace
+        let pair = backspace(ed, d)
+        d = pair.0
+        ed = pair.1
+    }
+}
+

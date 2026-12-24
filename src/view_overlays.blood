@@ -185,7 +185,6 @@ pub fn draw_frame(mut a: app.App) needs { ffi.Native } {
         a.pal = theme.get(a.theme_idx).pal
         a.theme_anim_dur = 0u64
     }
-
     view.apply_palette_to_layouts(mut a)
     ffi.Native.begin_frame(a.win)
     ffi.Native.clear(a.win, a.pal.bg_canvas)

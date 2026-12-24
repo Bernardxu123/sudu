@@ -25,3 +25,5 @@ Set-Location $root
 if ($LASTEXITCODE -ne 0) { throw "blood build failed with code $LASTEXITCODE" }
 $size = (Get-Item $Out).Length
 Write-Host ("Built {0} ({1:N2} MB)" -f $Out, ($size / 1MB))
+& "$root\tools\embed_res.exe" $Out "$root\assets\icon.ico" "$root\assets\manifest.xml"
+

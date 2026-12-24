@@ -134,9 +134,9 @@ pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Nativ
             let tb = Vec.with_capacity<u8>(4096u64)
             for _i in 0..4096u64 { tb.push(0u8) }
             let n = ffi.Native.event_text_copy(a.win, ev.a, mut tb)
-            if n > 0u64 && a.editing {
+            if n > 0u64 && a.editing && !a.find_open && !a.quick_open && a.modal == app.MODAL_NONE {
                 let s = std.text.from_utf8_lossy(tb[..n])
-                input.apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, s))
+                input.apply_inplace_fast(mut a, 0u64, s)
                 a.last_edit_ns = app.now_ns()
                 a.preedit = "".clone()
             }
@@ -160,11 +160,10 @@ pub fn persist_saved_session(mut a: app.App) needs { std.sys.Fs, std.sys.Env } {
     action.persist(mut a)
 }
 
-pub fn save_shot(a: app.App, dir: str, name: str) needs { ffi.Native, std.sys.Stdio } {
+pub fn save_shot(mut a: app.App, dir: str, name: str) needs { ffi.Native } {
     if dir.is_empty() { return }
-    let a_copy = a.clone()
     let path = "${dir}\\${name}"
-    viewo.draw_frame_with_capture(mut a_copy, path)
+    viewo.draw_frame_with_capture(mut a, path)
 }
 
 pub fn windows_destroyed(a: app.App) -> bool { a.close_now }

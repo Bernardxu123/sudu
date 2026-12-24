@@ -69,27 +69,12 @@ pub fn draw_body(mut a: app.App) needs { ffi.Native } {
         let screen_y = (by_iter - local_top) + app.HEADER_H
         // Skip blocks completely offscreen (except inside loop estimate mismatches)
         if screen_y + bh > app.HEADER_H - 20.0 && screen_y < app.HEADER_H + body_h + 20.0 {
-            let b = a.doc.blocks[bi].clone()
-            // Update Fenwick height for visible blocks lazily via layout.ensure_block
             let is_caret_blk = a.editing && bi == a.editor.caret.block
             let pre_txt = if is_caret_blk { a.preedit.clone() } else { "".clone() }
             let caret_off_plain = if is_caret_blk { a.editor.caret.offset } else { 0u32 }
-            // If block is caret block and has preedit, disable cached hit by passing non-matching rev? ensure_block checks editing flag & preedit length:
-            // We handle preedit shaping in a non-cached helper below when preedit is non-empty.
-            let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "".clone(), a.pal, a.lang)
-            if a.temp_rich != 0u64 {
-                ffi.Native.rich_release(a.temp_rich)
-                a.temp_rich = 0u64
-            }
-            let draw_bl = bl
-            if is_caret_blk && !pre_txt.is_empty() {
-                let h = build_preedit_rich(mut a, bi, pre_txt, caret_off_plain)
-                a.temp_rich = h
-                draw_bl.rich = h
-            }
-            viewb.draw_one_block(mut a, bi, origin_x, screen_y, cw, draw_bl)
-            // Read updated block height from doc (set_block_height may have changed prefix_y of subsequent blocks)
+            let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, is_caret_blk && !pre_txt.is_empty(), caret_off_plain, pre_txt, a.pal, a.lang)
             by_iter = doc.block_y(a.doc, bi + 1u64, layout.BLOCK_GAP)
+            viewb.draw_one_block(mut a, bi, origin_x, screen_y, cw, bl)
         } else {
             by_iter = doc.block_y(a.doc, bi + 1u64, layout.BLOCK_GAP)
         }

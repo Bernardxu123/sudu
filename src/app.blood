@@ -20,6 +20,7 @@ pub struct App {
     pub offline: bool,
 
     pub doc: doc.Doc,
+    pub env_prof: bool,
     pub path: str,            // empty if untitled/welcome
     pub editing: bool,
     pub editor: editor.Editor,
@@ -203,7 +204,7 @@ pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) 
         session: s2.clone(), lang, theme_idx: s2.theme_idx, font_scale: s2.font_scale,
         width_mode: s2.width_mode, sidebar_open: s2.sidebar_open, show_line_numbers: s2.show_line_numbers,
         body_font: s2.body_font, code_font: s2.code_font, font_rev: 1u64, offline: s2.offline,
-        doc: d, path: path_to_open.clone(), editing: cli_edit, editor: editor.Editor.new(), doc_rev: 1u64,
+        doc: d, env_prof: false, path: path_to_open.clone(), editing: cli_edit, editor: editor.Editor.new(), doc_rev: 1u64,
         cache: layout.new_cache(), temp_rich: 0u64,
         scroll_spring: motion.Spring.new(0.0, 34.0), mode_pill_spring: motion.Spring.new(if cli_edit { 1.0 } else { 0.0 }, 38.0), viewport_y: 0.0, anim_scroll_to: -1.0,
         theme_from_pal: t.pal, theme_to_pal: t.pal, theme_anim_start: 0u64, theme_anim_dur: 0u64,

@@ -105,23 +105,15 @@ pub fn draw_image_block(mut a: app.App, bi: u64, ox: f32, oy: f32, cw: f32, bloc
     ffi.Native.fill_round_rect(a.win, px, py, pw, ph_h, 8.0, pal.bg_code)
     ffi.Native.stroke_round_rect(a.win, px, py, pw, ph_h, 8.0, pal.border_subtle, 1.0)
     ffi.Native.draw_icon(a.win, 34u32, px + pw * 0.5 - 12.0, py + ph_h * 0.5 - 32.0, 24.0, pal.text_muted, 1.0)
-    let label = if is_remote && a.offline {
-        "[${strings.status_fmt_md}]  ${b.img_src}".clone()
+    let label: str = strings.status_loading_img.clone()
+    if is_remote && a.offline {
+        label = if lang == 0u64 { "离线模式 · 网络图片已禁用".clone() } else { "Offline mode · Network image disabled".clone() }
     } else if s_opt is .Some(s) && s.state == 3u64 {
-        " ".clone()
-    } else {
-        strings.status_loading_img.clone()
+        label = "图片加载失败 (Image failed to load)".clone()
     }
-    let final_label = if is_remote && a.offline {
-        "${strings.status_fmt_md}: ${b.img_src}"
-    } else if s_opt is .Some(s) && s.state == 3u64 {
-        "${strings.status_img_missing}  ${b.img_alt}"
-    } else {
-        label
-    }
-    let _ht = ffi.Native.draw_text(a.win, final_label, px + 12.0, py + ph_h * 0.5 - 4.0, pw - 24.0, 13.0, pal.text_muted, 0u32, 400u32, 1u32, 0u32)
+    let _ht = ffi.Native.draw_text(a.win, label, px, py + ph_h * 0.5 + 6.0, pw, 12.5, pal.text_muted, 0u32, 400u32, 1u32, 1u32)
     if !b.img_alt.is_empty() {
-        let _ht = ffi.Native.draw_text(a.win, b.img_alt, ox, oy + ph_h + 12.0, cw, 13.0, pal.text_muted, 0u32, 400u32, 1u32, 0u32)
+        let _ht2 = ffi.Native.draw_text(a.win, b.img_alt, px, py + ph_h + 8.0, pw, 12.0, pal.text_secondary, 0u32, 400u32, 1u32, 0u32)
     }
 }
 
@@ -139,11 +131,12 @@ pub fn sync_images(mut a: app.App, visible_first: u64, visible_last: u64) needs 
         if src.starts_with("data:") { continue }
         let has_ready = false
         if a.images.get_view(bi) is .Some(s) {
-            if s.key == src && (s.state == 2u64 || s.state == 1u64) {
+            if s.key == src && s.state == 2u64 {
                 has_ready = true
             }
         }
         if has_ready { continue }
+        if a.images.get_view(bi) is .Some(s_in) { if s_in.key == src && app.now_ns() - s_in.requested_at < 5_000_000_000u64 { continue } }
         if offline && (src.starts_with("http://") || src.starts_with("https://")) {
             if a.images.get_view(bi) is .Some(s_off) {
                 if s_off.state != 4u64 {
@@ -160,7 +153,8 @@ pub fn sync_images(mut a: app.App, visible_first: u64, visible_last: u64) needs 
         a.next_task_id += 1u64
         let slot = app.ImageSlot { key: src.clone(), task_id, state: 1u64, gpu_img: 0u64, logical_w: 640.0, logical_h: 240.0, requested_at: app.now_ns(), loaded_at: 0u64 }
         a.images.insert(bi, move slot)
-        let req_id = ffi.Native.image_request(a.win, task_id, src, base_dir, 1600u32)
+        let full_p = doc.resolve_image_path(src, a.path)
+        let req_id = ffi.Native.image_request(a.win, task_id, full_p, base_dir, 1600u32)
         let _r = req_id
     }
 }

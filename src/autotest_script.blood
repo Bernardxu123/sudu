@@ -25,15 +25,15 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
                 a.session.show_line_numbers = true
                 action.set_theme(mut a, 1u64)
                 action.relayout_keep_ratio(mut a)
-                testdrv.save_shot(a, shot_dir, "01_paper_outline_linenums.png")
+                testdrv.save_shot(mut a, shot_dir, "01_paper_outline_linenums.png")
             }
             1u64 => {
                 action.set_theme(mut a, 0u64)
-                testdrv.save_shot(a, shot_dir, "02_white.png")
+                testdrv.save_shot(mut a, shot_dir, "02_white.png")
             }
             2u64 => {
                 action.set_theme(mut a, 4u64)
-                testdrv.save_shot(a, shot_dir, "03_pureblack.png")
+                testdrv.save_shot(mut a, shot_dir, "03_pureblack.png")
             }
             3u64 => {
                 a.lang = 1u64
@@ -42,7 +42,7 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
                 a.find_enter_ns = app.now_ns()
                 action.recompute_matches(mut a)
                 if a.matches.len() > 0u64 { a.current_match = 0i64; action.jump_to_block(mut a, a.matches[0u64].block, false) }
-                testdrv.save_shot(a, shot_dir, "04_english_find_pureblack.png")
+                testdrv.save_shot(mut a, shot_dir, "04_english_find_pureblack.png")
             }
             4u64 => {
                 action.close_find(mut a)
@@ -56,14 +56,14 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
                     }
                 }
                 a.last_edit_ns = app.now_ns()
-                testdrv.save_shot(a, shot_dir, "05_edit_pureblack_zh.png")
+                testdrv.save_shot(mut a, shot_dir, "05_edit_pureblack_zh.png")
             }
             5u64 => {
                 action.set_editing(mut a, false)
                 a.settings_open = true
                 a.settings_enter_ns = app.now_ns() - 500_000_000u64
                 action.set_theme(mut a, 3u64)
-                testdrv.save_shot(a, shot_dir, "06_warm_settings.png")
+                testdrv.save_shot(mut a, shot_dir, "06_warm_settings.png")
             }
             6u64 => {
                 a.settings_open = false
@@ -73,13 +73,13 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
                 a.quick_items = a.recent_files.clone()
                 a.quick_open = true
                 a.quick_enter_ns = app.now_ns()
-                testdrv.save_shot(a, shot_dir, "07_quick_open.png")
+                testdrv.save_shot(mut a, shot_dir, "07_quick_open.png")
             }
             7u64 => {
                 a.quick_open = false
                 a.modal = app.MODAL_UNSAVED
                 a.pending_action = 1u64
-                testdrv.save_shot(a, shot_dir, "08_modal_unsaved.png")
+                testdrv.save_shot(mut a, shot_dir, "08_modal_unsaved.png")
             }
             _ => {
                 a.modal = app.MODAL_NONE
@@ -99,10 +99,10 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
                 a.show_line_numbers = true
                 action.set_theme(mut a, 1u64)
                 action.relayout_keep_ratio(mut a)
-                testdrv.save_shot(a, shot_dir, "net_0_initial.png")
+                testdrv.save_shot(mut a, shot_dir, "net_0_initial.png")
             }
             1u64 => {
-                testdrv.save_shot(a, shot_dir, "net_1_after_wait.png")
+                testdrv.save_shot(mut a, shot_dir, "net_1_after_wait.png")
             }
             2u64 => {
                 let ready_cnt: u64 = 0u64
@@ -122,9 +122,72 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
         return 1u64
     }
 
+    if mode == "func_test" {
+        let stage_due = 250u64 + step * 300u64
+        if elapsed_ms < stage_due { return 0u64 }
+        match step {
+            0u64 => {
+                a.settings_open = true
+                let before_ln = a.show_line_numbers
+                input.settings_click(mut a, a.win_w - 292.0 + 100.0, app.HEADER_H + 6.0 + 233.0)
+                let after_ln = a.show_line_numbers
+                std.sys.Stdio.write_out("FUNC line_number_toggle ${before_ln} -> ${after_ln}\n") catch { std.sys.IoError { .. } => {} }
+                a.settings_open = false
+            }
+            1u64 => {
+                action.set_editing(mut a, true)
+                for bi in 0..a.doc.blocks.len() {
+                    if a.doc.blocks[bi].kind == doc.KIND_P {
+                        a.editor.caret = editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
+                        a.editor.anchor = editor.clear_anchor(a.editor.caret)
+                        break
+                    }
+                }
+                let orig_ser = doc.serialize(a.doc)
+                let p1 = editor.insert_text(a.editor, a.doc, "测试输入ABC ")
+                input.apply_edit_pair(mut a, p1)
+                let after_ins = doc.serialize(a.doc)
+                let p2 = editor.undo(a.editor, a.doc)
+                input.apply_edit_pair(mut a, p2)
+                let after_undo = doc.serialize(a.doc)
+                let p3 = editor.redo(a.editor, a.doc)
+                input.apply_edit_pair(mut a, p3)
+                let after_redo = doc.serialize(a.doc)
+                std.sys.Stdio.write_out("FUNC insert_ok=${after_ins.contains("测试输入ABC ")} undo_ok=${after_undo == orig_ser} redo_ok=${after_redo == after_ins}\n") catch { std.sys.IoError { .. } => {} }
+                a.editor.dirty = false
+            }
+            2u64 => {
+                action.set_editing(mut a, false)
+                a.find_open = true
+                a.find_input = "表格".clone()
+                action.recompute_matches(mut a)
+                std.sys.Stdio.write_out("FUNC search_matches=${a.matches.len()}\n") catch { std.sys.IoError { .. } => {} }
+                action.close_find(mut a)
+            }
+            _ => {
+                let found_cb = false
+                for bi in 0..a.doc.blocks.len() {
+                    if a.doc.blocks[bi].is_task {
+                        found_cb = true
+                        let was_c = a.doc.blocks[bi].checked
+                        input.apply_edit_pair(mut a, editor.apply_checkbox_edit(a.editor, a.doc, bi))
+                        let now_c = a.doc.blocks[bi].checked
+                        std.sys.Stdio.write_out("FUNC task_checkbox ${was_c} -> ${now_c}\n") catch { std.sys.IoError { .. } => {} }
+                        break
+                    }
+                }
+                if !found_cb { std.sys.Stdio.write_out("FUNC task_checkbox none_in_doc\n") catch { std.sys.IoError { .. } => {} } }
+                a.editor.dirty = false
+                a.close_now = true
+                return 2u64
+            }
+        }
+        return 1u64
+    }
+
     if mode == "shot_once" {
         if elapsed_ms < 300u64 { return 0u64 }
-        testdrv.save_shot(a, shot_dir, "once.png")
+        testdrv.save_shot(mut a, shot_dir, "once.png")
         a.close_now = true
         return 2u64
     }

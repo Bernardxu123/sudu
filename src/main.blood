@@ -9,6 +9,16 @@ fn env_str(name: str) -> str needs { std.sys.Env } {
     std.sys.Env.var(name) ?? ""
 }
 
+fn fmt_f3(v: f32) -> str {
+    let scaled = (v * 1000.0).to_u64()
+    let whole = scaled / 1000u64
+    let frac = scaled % 1000u64
+    let hund = frac / 100u64
+    let ten = (frac / 10u64) % 10u64
+    let one = frac % 10u64
+    "${whole}.${hund}${ten}${one}"
+}
+
 fn fmt_f2(v: f32) -> str {
     let scaled = (v * 100.0).to_u64()
     let whole = scaled / 100u64
@@ -53,30 +63,6 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
         sess.font_scale = std.num.clamp(fs.to_f32(), 0.8, 1.6)
     }
 
-    if env_flag("SUDU_DUMP") {
-        let dd = doc.load(cli_path)
-        let ls: str = ""
-        for i in 0..std.num.min(dd.blocks.len(), 15u64) {
-            let b = dd.blocks[i]
-            let cut = b.plain.floor_char_boundary(std.num.min(b.plain.len(), 25u64))
-            let snippet = b.plain[0..cut].clone()
-            ls.push("blk #${i} kind=${b.kind} h=${b.height_px} y=${doc.block_y(dd, i, layout.BLOCK_GAP)} plain=${snippet} ls=${b.line_start} raw=${b.raw_start}..${b.raw_end}\n")
-        }
-        ls.push("count=${dd.blocks.len()} total_h=${doc.total_height(dd, layout.BLOCK_GAP)} words=${dd.words}\n")
-        for bi2 in 0..dd.blocks.len() {
-            if dd.blocks[bi2].kind == doc.KIND_TABLE {
-                let tb = dd.blocks[bi2]
-                ls.push("TABLE at blk ${bi2} rows=${tb.rows} cols=${tb.cols} cells=${tb.cells.len()} align=${tb.alignments}\n")
-                for ci in 0..std.num.min(tb.cells.len(), 12u64) {
-                    let cc = tb.cells[ci]
-                    ls.push("  cell r=${cc.row} c=${cc.col} cs=${cc.colspan} rs=${cc.rowspan} hdr=${cc.header} text=[${cc.plain}]\n")
-                }
-                break
-            }
-        }
-        std.sys.Stdio.write_out(ls) catch { _ => {} }
-        return 0u8
-    }
     let pal0 = theme.get(sess.theme_idx)
     let mx_flag: u64 = if sess.maximized { 1u64 } else { 0u64 }
     let dark_flag: u32 = if pal0.dark { 1u32 } else { 0u32 }
@@ -194,6 +180,23 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
         if dirty_frame { viewo.draw_frame(mut st) }
 
         if bench_mode {
+            let st_scroll = app.now_ns()
+            for _si in 0..120u64 {
+                action.scroll_to_y(mut st, st.viewport_y + 90.0, false)
+                viewo.draw_frame(mut st)
+            }
+            let scroll_avg_ms = (app.now_ns() - st_scroll).to_f32() / 120_000_000.0
+            st.editing = true
+            st.editor.caret = editor.Pos { block: 3u64, cell: 0u32, offset: 5u32 }
+            st.editor.anchor = editor.clear_anchor(st.editor.caret)
+            let ed_t0 = app.now_ns()
+            for _ki in 0..200u64 {
+                editor.insert_text_inplace(mut st.doc, mut st.editor, "x")
+            }
+            let edit_avg_ms = (app.now_ns() - ed_t0).to_f32() / 200_000_000.0
+            st.editor.dirty = false
+            st.editing = false
+            std.sys.Stdio.write_out("SUDU_PERF scroll_frame_avg_ms=${fmt_f3(scroll_avg_ms)} edit_keystroke_avg_ms=${fmt_f3(edit_avg_ms)}\n") catch { std.sys.IoError { .. } => {} }
             let parse_t0 = app.now_ns()
             let pd = doc.load(st.path)
             let parse_ms = (app.now_ns() - parse_t0).to_f32() / 1_000_000.0

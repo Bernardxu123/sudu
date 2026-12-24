@@ -1,0 +1,20 @@
+# 配置文件示例 · YAML 语法高亮兼容
+app:
+  name: sudu-blood
+  version: 1.2.0
+  pure_blood_main: true
+  themes:
+    - white
+    - paper
+    - night
+    - warm
+    - pureblack
+features:
+  txt_support: true
+  yaml_support: true
+  line_numbers: optional
+  network_images: winhttp_cached
+  i18n: [zh, en]
+window:
+  width: 1280
+  height: 820

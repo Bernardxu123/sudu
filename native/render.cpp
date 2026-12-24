@@ -909,7 +909,7 @@ void sudu_end_frame(uint64_t win) {
                 c->capture_result = sudu_capture_backbuffer_now(c, c->capture_path);
                 c->capture_pending = false;
             }
-            c->swapchain->Present(1, 0); // vsync
+            c->swapchain->Present(0, 0);
         }
     }
 }

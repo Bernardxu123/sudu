@@ -174,7 +174,7 @@ fn handle_tab(mut a: app.App, shift: bool) needs { ffi.Native } {
         a.editor.dirty = true
         a.doc_rev += 1u64
     } else {
-        apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, "  "))
+        apply_inplace_fast(mut a, 0u64, "  ")
         a.last_edit_ns = app.now_ns()
     }
 }
@@ -395,7 +395,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
                 let n = ffi.Native.clipboard_get(a.win, mut cb)
                 if n > 0u32 {
                     let txt = std.text.from_utf8_lossy(cb[..n.to_u64()])
-                    apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, txt))
+                    apply_inplace_fast(mut a, 0u64, txt)
                     a.last_edit_ns = app.now_ns()
                 }
                 return
@@ -406,8 +406,8 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
                 a.editor.caret = editor.Pos { block: last_b, cell: 0u32, offset: a.doc.blocks[last_b].plain.len().to_u32() }
                 return
             }
-            if vk == 0x5Au32 { apply_edit_pair(mut a, editor.undo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
-            if vk == 0x59u32 || (shift && vk == 0x5Au32) { apply_edit_pair(mut a, editor.redo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+            if vk == 0x5Au32 { apply_inplace_fast(mut a, 1u64, ""); a.last_edit_ns = app.now_ns(); return }
+            if vk == 0x59u32 || (shift && vk == 0x5Au32) { apply_inplace_fast(mut a, 2u64, ""); a.last_edit_ns = app.now_ns(); return }
             if shift {
                 if vk == 0x42u32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 1u32)); return }
                 if vk == 0x49u32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 2u32)); return }
@@ -509,13 +509,13 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
             return
         }
         if vk == 0x0Du32 {
-            apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, "\n"))
+            apply_inplace_fast(mut a, 0u64, "\n")
             a.last_edit_ns = app.now_ns()
             ensure_caret_visible(mut a)
             return
         }
         if vk == 0x08u32 {
-            apply_edit_pair(mut a, editor.backspace(a.editor, a.doc))
+            apply_inplace_fast(mut a, 3u64, "")
             a.last_edit_ns = app.now_ns()
             ensure_caret_visible(mut a)
             return
@@ -553,7 +553,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
     // Plain character typed (from SEV_CHAR when printable, passed via ch)
     if ch != 0u32 && a.editing && !a.find_open && !a.quick_open {
         let txt = std.text.from_scalar(ch)
-        apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, txt))
+        apply_inplace_fast(mut a, 0u64, txt)
         a.last_edit_ns = app.now_ns()
         ensure_caret_visible(mut a)
     } else if ch != 0u32 && a.find_open {
@@ -656,4 +656,24 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         return
     }
     // Body font cycle row y [390..420]? Panel height: keep fonts inside settings panel (extend panel to 470px).
+}
+
+pub fn apply_inplace_fast(mut a: app.App, kind: u64, text: str) needs { ffi.Native } {
+    let cb_id = if a.editor.caret.block < a.doc.blocks.len() { a.doc.blocks[a.editor.caret.block].id } else { 0u64 }
+    if kind == 0u64 {
+        editor.insert_text_inplace(mut a.doc, mut a.editor, text)
+    } else if kind == 1u64 {
+        editor.undo_inplace(mut a.doc, mut a.editor)
+    } else if kind == 2u64 {
+        editor.redo_inplace(mut a.doc, mut a.editor)
+    } else if kind == 3u64 {
+        editor.backspace_inplace(mut a.doc, mut a.editor)
+    }
+    if a.editor.caret.block < a.doc.blocks.len() {
+        layout.invalidate_block(mut a.cache, a.doc.blocks[a.editor.caret.block].id)
+    }
+    if cb_id != 0u64 { layout.invalidate_block(mut a.cache, cb_id) }
+    a.doc_rev += 1u64
+    a.last_edit_ns = app.now_ns()
+    if !a.dragging_sel { ensure_caret_visible(mut a) }
 }

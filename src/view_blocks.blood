@@ -1,8 +1,8 @@
 namespace viewb
 
-fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: layout.BlockLayout) needs { ffi.Native } {
+fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view layout.BlockLayout) needs { ffi.Native } {
     let pal = a.pal
-    let b = a.doc.blocks[bi]
+    let b = a.doc.blocks[bi].clone()
 
     // Selection range for this block (plain text offsets; 0..u64.MAX when spanning across)
     let sel_s: u64 = u64.MAX
@@ -172,9 +172,9 @@ fn draw_search_highlights_for_block(mut a: app.App, bi: u64, tx: f32, ty: f32, b
     }
 }
 
-fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: layout.BlockLayout) needs { ffi.Native } {
+fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view layout.BlockLayout) needs { ffi.Native } {
     let pal = a.pal
-    let b = a.doc.blocks[bi]
+    let b = a.doc.blocks[bi].clone()
     // Clip table drawing to content width (horizontal scroll for wide tables via Shift+wheel)
     let scroll_x: f32 = 0.0
     if bl.total_table_w > cw {

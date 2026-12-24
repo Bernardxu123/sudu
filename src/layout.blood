@@ -103,26 +103,24 @@ pub fn clear_cache(mut c: Cache) needs { ffi.Native } {
     c.entries.clear()
 }
 
-pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_size: f32, line_mult: f32, win: u64, font_rev: u64, editing_block: bool, caret_in_plain: u32, preedit_text: str, pal_t: theme.Palette, lang: u64) -> BlockLayout needs { ffi.Native } {
-    let b = d.blocks[bi]
+pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_size: f32, line_mult: f32, win: u64, font_rev: u64, editing_block: bool, caret_in_plain: u32, preedit_text: str, pal_t: theme.Palette, lang: u64) -> view BlockLayout needs { ffi.Native } {
+    let b = d.blocks[bi].clone()
     let bid = b.id
     let wq: u32 = (content_w * 2.0).to_u32()
     let sq: u32 = (base_size * 10.0).to_u32()
 
-    let cached_opt: Option<BlockLayout> = match c.entries.get_view(bid) {
-        .Some(v) => .Some(v.to_owned())
-        .None => .None
+    let hit = match c.entries.get_view(bid) {
+        .Some(v) => (v.rev_key == b.content_rev && v.width_q == wq && v.size_q == sq && v.font_rev == font_rev && v.editing == editing_block) || (!editing_block || preedit_text.is_empty()) && v.editing == editing_block && v.rev_key == b.content_rev && v.width_q == wq && v.size_q == sq && v.font_rev == font_rev,
+        .None => false,
     }
-    if cached_opt is .Some(cached_v) {
-        let preedit_same = (cached_v.editing == editing_block)
-        if cached_v.rev_key == b.content_rev && cached_v.width_q == wq && cached_v.size_q == sq && cached_v.font_rev == font_rev && preedit_same {
-            if editing_block && preedit_text.len() == 0u64 {
-                if d.blocks[bi].height_px != cached_v.height && cached_v.height > 1.0 {
-                    doc.set_block_height(mut d, bi, cached_v.height)
-                }
-                return cached_v
+    if hit {
+        if c.entries.get_view(bid) is .Some(v) {
+            if d.blocks[bi].height_px != v.height && v.height > 1.0 {
+                doc.set_block_height(mut d, bi, v.height)
             }
+            return v
         }
+    } else {
         invalidate_block(mut c, bid)
     }
 
@@ -136,21 +134,24 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
     if b.kind == doc.KIND_RULE {
         bl.height = 22.0
         doc.set_block_height(mut d, bi, bl.height)
-        c.entries.insert(bid, bl.clone())
-        return bl
+        let _ins = c.entries.insert(bid, move bl)
+        let v_borrow = loop { if c.entries.get_view(bid) is .Some(v2) { break v2 } }
+        return v_borrow
     }
     if b.kind == doc.KIND_IMG {
         let cap_h: f32 = if b.img_alt.is_empty() { 8.0 } else { 34.0 }
         bl.height = 280.0 + cap_h
         doc.set_block_height(mut d, bi, bl.height)
-        c.entries.insert(bid, bl.clone())
-        return bl
+        let _ins = c.entries.insert(bid, move bl)
+        let v_borrow = loop { if c.entries.get_view(bid) is .Some(v2) { break v2 } }
+        return v_borrow
     }
     if b.kind == doc.KIND_TABLE {
         materialize_table(mut bl, b, content_w, base_size, win, lang, pal_t)
         doc.set_block_height(mut d, bi, bl.height)
-        c.entries.insert(bid, bl.clone())
-        return bl
+        let _ins = c.entries.insert(bid, move bl)
+        let v_borrow = loop { if c.entries.get_view(bid) is .Some(v2) { break v2 } }
+        return v_borrow
     }
 
     let fs = if d.format != doc.FMT_MD { base_size * 0.94 } else { font_size_for_block(base_size, b.kind, b.level) }
@@ -178,7 +179,7 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
         dw_spans = []
     }
     let h = ffi.Native.rich_create(draw_txt, dw_spans, text_max_w, fs, lh, 0u32, font_kind, 0u64, lang.to_u32())
-        ffi.Native.rich_set_palette(h, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
+    ffi.Native.rich_set_palette(h, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
     bl.rich = h
     let text_h = ffi.Native.rich_height(h)
     let pad_v: f32 = 4.0
@@ -186,97 +187,11 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
     if b.kind == doc.KIND_H { pad_v = 8.0 }
     bl.height = std.num.max(text_h + pad_v * 2.0, 26.0)
     bl.text_y = pad_v
-    if b.kind == doc.KIND_TABLE { bl.text_x = 0.0 }
 
     doc.set_block_height(mut d, bi, bl.height)
-    c.entries.insert(bid, bl.clone())
-    bl
-}
-
-fn estimate_block_height(b: doc.Block, width: f32) -> f32 {
-    let inner = std.num.max(width - 40.0, 200.0)
-    let cpl = std.num.max(inner / 13.0, 8.0)
-    let txt_len: u64 = b.plain.len()
-    if b.kind == doc.KIND_TABLE {
-        txt_len = 0u64
-        for i in 0..b.cells.len() { txt_len += b.cells[i].plain.len() }
-    }
-    match b.kind {
-        doc.KIND_H => 56.0 + level_size_delta(b.level)
-        doc.KIND_RULE => 22.0
-        doc.KIND_CODE => (txt_len.to_f32() / (cpl * 1.15)).max(1.0) * 28.0 + 38.0
-        doc.KIND_TABLE => std.num.max(b.rows.to_f32(), 1.0) * 44.0 + 20.0
-        doc.KIND_IMG => 340.0
-        _ => (txt_len.to_f32() / cpl).max(1.0) * 31.0 + 6.0
-    }
-}
-
-pub fn font_size_for_block(base_size: f32, kind: u32, level: u32) -> f32 {
-    if kind != doc.KIND_H { return base_size }
-    match level {
-        1u32 => base_size * 1.85
-        2u32 => base_size * 1.45
-        3u32 => base_size * 1.25
-        _ => base_size * 1.12
-    }
-}
-
-pub fn hit_cell_in_table(bl: BlockLayout, local_x: f32, local_y: f32, scroll_x: f32) -> (bool, CellGeo) {
-    let empty_geo = CellGeo { x: 0.0, y: 0.0, w: 0.0, h: 0.0, text_x: 0.0, text_y: 0.0, layout_h: 0u64, cell_index: u64.MAX, row: 0u32, col: 0u32 }
-    let cx = local_x + scroll_x
-    let cy = local_y
-    if cx < 0.0 || cy < 0.0 || cy > bl.table_body_h { return (false, empty_geo) }
-    for i in 0..bl.cells_geo.len() {
-        let cg = bl.cells_geo[i]
-        if cx >= cg.x && cx <= cg.x + cg.w && cy >= cg.y && cy <= cg.y + cg.h {
-            return (true, cg)
-        }
-    }
-    let best = 0u64
-    let best_d: f32 = 1e30
-    for i in 0..bl.cells_geo.len() {
-        let cg = bl.cells_geo[i]
-        let dx = cx - (cg.x + cg.w * 0.5)
-        let dy = cy - (cg.y + cg.h * 0.5)
-        let d = dx * dx + dy * dy
-        if d < best_d { best_d = d; best = i }
-    }
-    (true, bl.cells_geo[best])
-}
-
-pub fn invalidate_block(mut c: Cache, id: u64) needs { ffi.Native } {
-    if c.entries.get_view(id) is .Some(v) {
-        let owned = v.to_owned()
-        release_entry(owned)
-    }
-    let _rm = c.entries.remove(id)
-}
-
-pub fn invalidate_width_or_font(mut c: Cache, d_in: doc.Doc, width: f32) -> doc.Doc needs { ffi.Native } {
-    let d2 = d_in.clone()
-    let keys = c.entries.keys_view()
-    let ks: Vec<u64> = []
-    for i in 0..keys.len() { ks.push(keys[i]) }
-    for i in 0..ks.len() {
-        if c.entries.get_view(ks[i]) is .Some(v) {
-            release_entry(v)
-        }
-    }
-    c.entries.clear()
-    for bi in 0..d2.blocks.len() {
-        doc.set_block_height(mut d2, bi, estimate_block_height(d2.blocks[bi], width))
-    }
-    doc.rebuild_heights_fen(mut d2)
-    d2
-}
-
-fn level_size_delta(lv: u32) -> f32 {
-    match lv {
-        1u32 => 26.0
-        2u32 => 14.0
-        3u32 => 6.0
-        _ => 2.0
-    }
+    let _ins = c.entries.insert(bid, move bl)
+    let v_borrow = loop { if c.entries.get_view(bid) is .Some(v2) { break v2 } }
+        return v_borrow
 }
 
 fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_size: f32, win: u64, lang: u64, pal_t: theme.Palette) needs { ffi.Native } {
@@ -506,4 +421,91 @@ fn span_w(widths: [f32], col: u32, cs: u32) -> f32 {
         if cc < widths.len() { s += widths[cc] }
     }
     s + (cs.to_f32() - 1.0)
+}
+
+
+pub fn invalidate_block(mut c: Cache, id: u64) needs { ffi.Native } {
+    if c.entries.get_view(id) is .Some(v) {
+        let owned = v.to_owned()
+        release_entry(owned)
+    }
+    let _rm = c.entries.remove(id)
+}
+
+fn estimate_block_height(b: doc.Block, width: f32) -> f32 {
+    let inner = std.num.max(width - 40.0, 200.0)
+    let cpl = std.num.max(inner / 13.0, 8.0)
+    let txt_len: u64 = b.plain.len()
+    if b.kind == doc.KIND_TABLE {
+        txt_len = 0u64
+        for i in 0..b.cells.len() { txt_len += b.cells[i].plain.len() }
+    }
+    match b.kind {
+        doc.KIND_H => 56.0 + level_size_delta(b.level)
+        doc.KIND_RULE => 22.0
+        doc.KIND_CODE => (txt_len.to_f32() / (cpl * 1.15)).max(1.0) * 28.0 + 38.0
+        doc.KIND_TABLE => std.num.max(b.rows.to_f32(), 1.0) * 44.0 + 20.0
+        doc.KIND_IMG => 340.0
+        _ => (txt_len.to_f32() / cpl).max(1.0) * 31.0 + 6.0
+    }
+}
+
+fn level_size_delta(lv: u32) -> f32 {
+    match lv {
+        1u32 => 26.0
+        2u32 => 14.0
+        3u32 => 6.0
+        _ => 2.0
+    }
+}
+
+pub fn invalidate_width_or_font(mut c: Cache, d_in: doc.Doc, width: f32) -> doc.Doc needs { ffi.Native } {
+    let d2 = d_in.clone()
+    let keys = c.entries.keys_view()
+    let ks: Vec<u64> = []
+    for i in 0..keys.len() { ks.push(keys[i]) }
+    for i in 0..ks.len() {
+        if c.entries.get_view(ks[i]) is .Some(v) {
+            release_entry(v)
+        }
+    }
+    c.entries.clear()
+    for bi in 0..d2.blocks.len() {
+        doc.set_block_height(mut d2, bi, estimate_block_height(d2.blocks[bi], width))
+    }
+    doc.rebuild_heights_fen(mut d2)
+    d2
+}
+
+pub fn font_size_for_block(base_size: f32, kind: u32, level: u32) -> f32 {
+    if kind != doc.KIND_H { return base_size }
+    match level {
+        1u32 => base_size * 1.85
+        2u32 => base_size * 1.45
+        3u32 => base_size * 1.25
+        _ => base_size * 1.12
+    }
+}
+
+pub fn hit_cell_in_table(bl: BlockLayout, local_x: f32, local_y: f32, scroll_x: f32) -> (bool, CellGeo) {
+    let empty_geo = CellGeo { x: 0.0, y: 0.0, w: 0.0, h: 0.0, text_x: 0.0, text_y: 0.0, layout_h: 0u64, cell_index: u64.MAX, row: 0u32, col: 0u32 }
+    let cx = local_x + scroll_x
+    let cy = local_y
+    if cx < 0.0 || cy < 0.0 || cy > bl.table_body_h { return (false, empty_geo) }
+    for i in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[i]
+        if cx >= cg.x && cx <= cg.x + cg.w && cy >= cg.y && cy <= cg.y + cg.h {
+            return (true, cg)
+        }
+    }
+    let best = 0u64
+    let best_d: f32 = 1e30
+    for i in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[i]
+        let dx = cx - (cg.x + cg.w * 0.5)
+        let dy = cy - (cg.y + cg.h * 0.5)
+        let d = dx * dx + dy * dy
+        if d < best_d { best_d = d; best = i }
+    }
+    (true, bl.cells_geo[best])
 }
