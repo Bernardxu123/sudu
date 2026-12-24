@@ -1,0 +1,659 @@
+namespace input
+
+pub const BTN_ABOUT: u64 = 10u64
+
+pub const BTN_CLOSE: u64 = 9u64
+
+pub const BTN_FIND: u64 = 4u64
+
+pub const BTN_LANG: u64 = 11u64
+
+pub const BTN_LINENUM: u64 = 12u64
+
+pub const BTN_MAX: u64 = 8u64
+
+pub const BTN_MIN: u64 = 7u64
+
+pub const BTN_MODE_EDIT: u64 = 3u64
+
+pub const BTN_MODE_READ: u64 = 2u64
+
+pub const BTN_NONE: u64 = 0u64
+
+pub const BTN_SAVE: u64 = 6u64
+
+pub const BTN_SETTINGS: u64 = 5u64
+
+pub const BTN_SIDEBAR: u64 = 1u64
+
+pub fn apply_edit_pair(mut a: app.App, pair: (doc.Doc, editor.Editor)) needs { ffi.Native } {
+    let pair = (pair.0.clone(), pair.1.clone())
+    let same_count = pair.0.blocks.len() == a.doc.blocks.len()
+    let cb = pair.1.caret.block
+    a.doc = pair.0
+    a.editor = pair.1
+    // Surgical cache invalidation: only invalidate edited block (and adjacent merge target) unless count changed
+    if same_count && cb < a.doc.blocks.len() {
+        layout.invalidate_block(mut a.cache, a.doc.blocks[cb].id)
+        layout.invalidate_block(mut a.cache, a.doc.blocks[std.num.min(cb + 1u64, a.doc.blocks.len() - 1u64)].id)
+    } else {
+        layout.clear_cache(mut a.cache)
+    }
+    a.doc_rev += 1u64
+    if a.find_open && !a.find_input.is_empty() {
+        // Preserve current position rather than jumping to 0 on every keystroke
+        action.recompute_matches(mut a)
+    }
+}
+
+fn copy_selection_to_clipboard(mut a: app.App) needs { ffi.Native } {
+    if !editor.has_selection(a.editor) { return }
+    let txt = editor.extract_selected_text(a.doc, editor.sel_range(a.editor))
+    if !txt.is_empty() { let _ok = ffi.Native.clipboard_set(a.win, txt) }
+}
+
+pub fn ensure_caret_visible(mut a: app.App) needs { ffi.Native } {
+    let cb = a.editor.caret.block
+    if cb >= a.doc.blocks.len() { return }
+    let by = doc.block_y(a.doc, cb, layout.BLOCK_GAP)
+    let bh = a.doc.blocks[cb].height_px
+    let vp_h = action.body_view_h(a)
+    let top = a.viewport_y
+    if by < top {
+        action.scroll_to_y(mut a, std.num.max(0.0, by - 24.0), false)
+    } else if by + bh > top + vp_h {
+        action.scroll_to_y(mut a, by + bh - vp_h + 32.0, false)
+    }
+}
+
+pub fn ensure_font_catalog(mut a: app.App) needs { ffi.Native } {
+    if a.fonts_catalog.scanned { return }
+    let n = ffi.Native.enum_fonts("")
+    a.fonts_catalog.scanned = true
+    let body_list: Vec<str> = []
+    let mono_list: Vec<str> = []
+    let nb = std.num.min(n, 300u64)
+    for i in 0..nb {
+        let b = Vec.with_capacity<u8>(256u64)
+        for _j in 0..256u64 { b.push(0u8) }
+        let l = ffi.Native.get_font_name(i, mut b)
+        if l > 0u64 {
+            let s = std.text.from_utf8_lossy(b[..l]).clone()
+            if ffi.Native.is_mono_font(i) != 0u32 { mono_list.push(s) }
+            else { body_list.push(s) }
+        }
+    }
+    // Prioritize nice CJK sans families at front of list
+    let preferred_b = ["Microsoft YaHei UI", "MiSans", "HarmonyOS Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", "SimSun"]
+    let ordered_b: Vec<str> = []
+    for pi in 0..preferred_b.len() {
+        let cand = preferred_b[pi]
+        for bi in 0..body_list.len() {
+            if body_list[bi].contains(cand) {
+                let exists = false
+                for oi in 0..ordered_b.len() { if ordered_b[oi] == body_list[bi] { exists = true } }
+                if !exists { ordered_b.push(body_list[bi].clone()) }
+                break
+            }
+        }
+    }
+    for bi in 0..body_list.len() {
+        let exists = false
+        for oi in 0..ordered_b.len() { if ordered_b[oi] == body_list[bi] { exists = true } }
+        if !exists { ordered_b.push(body_list[bi].clone()) }
+    }
+    a.fonts_catalog.body_names = ordered_b
+    a.fonts_catalog.mono_names = mono_list
+}
+
+pub fn handle_button_click(mut a: app.App, btn: u64) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    match btn {
+        BTN_SIDEBAR => {
+            a.sidebar_open = !a.sidebar_open
+            action.persist(mut a)
+            action.relayout_keep_ratio(mut a)
+        }
+        BTN_MODE_READ => {
+            if a.editor.dirty { action.can_leave(mut a, 6u64, "") } else { action.set_editing(mut a, false) }
+        }
+        BTN_MODE_EDIT => action.set_editing(mut a, true)
+        BTN_FIND => {
+            if a.find_open { action.close_find(mut a) } else { action.open_find(mut a, false) }
+        }
+        BTN_SETTINGS => {
+            if !a.settings_open {
+                ensure_font_catalog(mut a)
+                a.settings_open = true
+                a.settings_enter_ns = app.now_ns()
+            } else { a.settings_open = false }
+            a.find_open = false
+            a.quick_open = false
+            a.about_open = false
+        }
+        BTN_SAVE => {
+            let _ok = action.save_current(mut a)
+        }
+        BTN_MIN => ffi.Native.minimize(a.win)
+        BTN_MAX => ffi.Native.toggle_maximize(a.win)
+        BTN_CLOSE => request_close(mut a)
+        BTN_ABOUT => {
+            a.about_open = !a.about_open
+            a.settings_open = false
+        }
+        BTN_LANG => action.toggle_lang(mut a)
+        _ => {}
+    }
+}
+
+fn handle_tab(mut a: app.App, shift: bool) needs { ffi.Native } {
+    let b_idx = a.editor.caret.block
+    if b_idx >= a.doc.blocks.len() { return }
+    let b = a.doc.blocks[b_idx]
+    if b.kind == doc.KIND_TABLE {
+        let cell = a.editor.caret.cell
+        if !shift && cell.to_u64() + 1u64 >= b.cells.len() {
+            apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, 1u64))
+        } else {
+            let next_c = if shift { if cell == 0u32 { b.cells.len() - 1u64 } else { (cell - 1u32).to_u64() } } else { std.num.min(cell.to_u64() + 1u64, b.cells.len() - 1u64) }
+            a.editor.caret = editor.Pos { block: b_idx, cell: next_c.to_u32(), offset: 0u32 }
+            a.editor.anchor = editor.clear_anchor(a.editor.caret)
+        }
+        return
+    }
+    // List indent / plain 2 spaces
+    if b.kind == doc.KIND_LI && !shift && b.level < 5u32 {
+        a.doc.blocks[b_idx].level += 1u32
+        a.doc.blocks[b_idx].edited = true
+        a.doc.blocks[b_idx].content_rev += 1u64
+        a.editor.dirty = true
+        a.doc_rev += 1u64
+    } else if b.kind == doc.KIND_LI && shift && b.level > 0u32 {
+        a.doc.blocks[b_idx].level -= 1u32
+        a.doc.blocks[b_idx].edited = true
+        a.doc.blocks[b_idx].content_rev += 1u64
+        a.editor.dirty = true
+        a.doc_rev += 1u64
+    } else {
+        apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, "  "))
+        a.last_edit_ns = app.now_ns()
+    }
+}
+
+pub fn header_btn_at(a: app.App, x: f32, y: f32) -> u64 {
+    if y < 0.0 || y >= app.HEADER_H { return BTN_NONE }
+    let lx: f32 = 8.0
+    if hit_rect(x, y, lx, 6.0, 28.0, 28.0) { return BTN_SIDEBAR }
+    if a.editing || a.editor.dirty {
+        if hit_rect(x, y, lx + 32.0, 6.0, 28.0, 28.0) { return BTN_SAVE }
+    }
+    let r0 = a.win_w - 34.0
+    if hit_rect(x, y, r0, 4.0, 32.0, 32.0) { return BTN_CLOSE }
+    if hit_rect(x, y, r0 - 34.0, 4.0, 32.0, 32.0) { return BTN_MAX }
+    if hit_rect(x, y, r0 - 68.0, 4.0, 32.0, 32.0) { return BTN_MIN }
+    let rx = r0 - 68.0 - 38.0
+    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_ABOUT }
+    rx -= 34.0
+    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_SETTINGS }
+    rx -= 34.0
+    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_FIND }
+    rx -= 34.0
+    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_LANG }
+    rx -= 12.0
+    let pill_w: f32 = 136.0
+    let px = rx - pill_w
+    if hit_rect(x, y, px, 6.0, 68.0, 28.0) { return BTN_MODE_READ }
+    if hit_rect(x, y, px + 68.0, 6.0, 68.0, 28.0) { return BTN_MODE_EDIT }
+    BTN_NONE
+}
+
+fn hit_rect(x: f32, y: f32, rx: f32, ry: f32, rw: f32, rh: f32) -> bool {
+    x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
+}
+
+pub fn modal_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.modal == app.MODAL_ABOUT {
+        a.modal = app.MODAL_NONE
+        a.about_open = false
+        return
+    }
+    // Dialog centered, width 430, height 175
+    let left = a.win_w * 0.5 - 215.0
+    let top = a.win_h * 0.5 - 87.5
+    let by = top + 175.0 - 52.0
+    if a.modal == app.MODAL_UNSAVED {
+        let total_w: f32 = 292.0
+        let sx = left + (430.0 - total_w) * 0.5
+        if hit_rect(x, y, sx, by, 100.0, 32.0) {
+            if action.save_current(mut a) {
+                let act = a.pending_action
+                let pth = a.pending_open_path.clone()
+                a.modal = app.MODAL_NONE
+                action.execute_leave_action(mut a, act, pth)
+            }
+        } else if hit_rect(x, y, sx + 110.0, by, 92.0, 32.0) {
+            a.editor.dirty = false
+            let act = a.pending_action
+            let pth = a.pending_open_path.clone()
+            a.modal = app.MODAL_NONE
+            action.execute_leave_action(mut a, act, pth)
+        } else if hit_rect(x, y, sx + 212.0, by, 80.0, 32.0) || !hit_rect(x, y, left, top, 430.0, 175.0) {
+            a.modal = app.MODAL_NONE
+        }
+    } else if a.modal == app.MODAL_EXTERNAL {
+        let total_w: f32 = 332.0
+        let sx = left + (430.0 - total_w) * 0.5
+        if hit_rect(x, y, sx, by, 150.0, 32.0) {
+            let _ok = action.save_current(mut a)
+            a.modal = app.MODAL_NONE
+        } else if hit_rect(x, y, sx + 162.0, by, 170.0, 32.0) {
+            a.editor.dirty = false
+            a.modal = app.MODAL_NONE
+            let _tmp_cp = a.path.clone()
+            action.load_path_internal(mut a, _tmp_cp)
+        }
+    } else {
+        a.modal = app.MODAL_NONE
+    }
+}
+
+pub fn move_caret_vertical(mut a: app.App, down: bool, shift: bool) needs { ffi.Native } {
+    let cb = a.editor.caret.block
+    if cb >= a.doc.blocks.len() { return }
+    let target_b = if down { std.num.min(cb + 1u64, a.doc.blocks.len() - 1u64) } else { cb.saturating_sub(1u64) }
+    if target_b == cb { return }
+    let target_off = std.num.min(a.editor.caret.offset.to_u64(), a.doc.blocks[target_b].plain.len()).to_u32()
+    let old_c = a.editor.caret
+    a.editor.caret = editor.Pos { block: target_b, cell: 0u32, offset: target_off }
+    a.editor.caret = editor.clamp_pos(a.doc, a.editor.caret)
+    if shift {
+        if a.editor.anchor.offset == u32.MAX { a.editor.anchor = old_c }
+    } else {
+        a.editor.anchor = editor.clear_anchor(a.editor.caret)
+    }
+    ensure_caret_visible(mut a)
+}
+
+pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    let ctrl = (mods & 1u32) != 0u32
+    let shift = (mods & 2u32) != 0u32
+    let alt = (mods & 4u32) != 0u32
+
+    // Modal intercept
+    if a.modal != app.MODAL_NONE {
+        if vk == 0x1Bu32 { a.modal = app.MODAL_NONE }
+        else if vk == 0x0Du32 {
+            if a.modal == app.MODAL_UNSAVED {
+                if action.save_current(mut a) {
+                    let act = a.pending_action
+                    let pth = a.pending_open_path.clone()
+                    a.modal = app.MODAL_NONE
+                    action.execute_leave_action(mut a, act, pth)
+                }
+            } else { a.modal = app.MODAL_NONE }
+        }
+        return
+    }
+
+    // Alt+Shift+L toggle language
+    if alt && shift && vk == 0x4Cu32 {
+        action.toggle_lang(mut a)
+        return
+    }
+
+    // Escape layered dismissal
+    if vk == 0x1Bu32 {
+        if a.quick_open { a.quick_open = false; return }
+        if a.about_open { a.about_open = false; return }
+        if a.settings_open { a.settings_open = false; return }
+        if a.find_open { action.close_find(mut a); return }
+        if editor.has_selection(a.editor) {
+            a.editor.anchor = editor.clear_anchor(a.editor.caret)
+            return
+        }
+        if a.editing {
+            if a.editor.dirty { action.can_leave(mut a, 6u64, "") } else { action.set_editing(mut a, false) }
+        }
+        return
+    }
+
+    if ctrl {
+        match vk {
+            0x4Fu32 => { // O
+                if shift { action.can_leave(mut a, 3u64, "") } else { action.can_leave(mut a, 2u64, "") }
+                return
+            }
+            0x50u32 => {
+                // P quick open folder
+                if a.quick_root.is_empty() { action.can_leave(mut a, 3u64, "") }
+                else {
+                    a.quick_open = !a.quick_open
+                    a.quick_items = a.folder_files.clone()
+                    a.quick_input = "".clone()
+                    a.quick_sel = 0u64
+                    a.quick_enter_ns = app.now_ns()
+                }
+                return
+            }
+            0x42u32 => {
+                a.sidebar_open = !a.sidebar_open
+                action.persist(mut a)
+                action.relayout_keep_ratio(mut a)
+                return
+            }
+            0x46u32 => { action.open_find(mut a, false); return }
+            0x48u32 => { action.open_find(mut a, true); return }
+            0x45u32 => {
+                if !a.editing { action.set_editing(mut a, true) } else { action.can_leave(mut a, 6u64, "") }
+                return
+            }
+            0x53u32 => { action.save_current(mut a); return }
+            0x52u32 => { action.can_leave(mut a, 5u64, ""); return }
+            0x54u32 => { action.set_theme(mut a, (a.theme_idx + 1u64) % 5u64); return }
+            0x4Cu32 => {
+                if shift {
+                    a.show_line_numbers = !a.show_line_numbers
+                    a.session.show_line_numbers = a.show_line_numbers
+                    action.relayout_keep_ratio(mut a)
+                    action.persist(mut a)
+                }
+                return
+            }
+            0xBEu32 | 0xBBu32 => {
+                a.font_scale = std.num.clamp(a.font_scale + 0.05, 0.8, 1.6)
+                action.relayout_keep_ratio(mut a); action.persist(mut a); return
+            }
+            0xBDu32 => {
+                a.font_scale = std.num.clamp(a.font_scale - 0.05, 0.8, 1.6)
+                action.relayout_keep_ratio(mut a); action.persist(mut a); return
+            }
+            _ => {}
+        }
+        if a.quick_open { return }
+        if a.find_open && a.find_focus != 99u64 {
+            // Text field Ctrl+A selects all handled by widget-level field state (we store text cursor separately)
+            return
+        }
+        if !a.editing && vk == 0x43u32 {
+            // Copy selection in read mode
+            copy_selection_to_clipboard(mut a)
+            return
+        }
+        if a.editing {
+            if vk == 0x43u32 { copy_selection_to_clipboard(mut a); return }
+            if vk == 0x58u32 {
+                if editor.has_selection(a.editor) {
+                    copy_selection_to_clipboard(mut a)
+                    let p = editor.insert_text(a.editor, a.doc, "")
+                    a.doc = p.0; a.editor = p.1
+                    a.doc_rev += 1u64
+                }
+                return
+            }
+            if vk == 0x56u32 {
+                let cb = Vec.with_capacity<u8>(65536u64)
+                for _i in 0..65536u64 { cb.push(0u8) }
+                let n = ffi.Native.clipboard_get(a.win, mut cb)
+                if n > 0u32 {
+                    let txt = std.text.from_utf8_lossy(cb[..n.to_u64()])
+                    apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, txt))
+                    a.last_edit_ns = app.now_ns()
+                }
+                return
+            }
+            if vk == 0x41u32 {
+                a.editor.anchor = editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+                let last_b = a.doc.blocks.len() - 1u64
+                a.editor.caret = editor.Pos { block: last_b, cell: 0u32, offset: a.doc.blocks[last_b].plain.len().to_u32() }
+                return
+            }
+            if vk == 0x5Au32 { apply_edit_pair(mut a, editor.undo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+            if vk == 0x59u32 || (shift && vk == 0x5Au32) { apply_edit_pair(mut a, editor.redo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+            if shift {
+                if vk == 0x42u32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 1u32)); return }
+                if vk == 0x49u32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 2u32)); return }
+                if vk == 0x4Bu32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 4u32)); return }
+                if vk == 0x58u32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 8u32)); return }
+            }
+        }
+        return
+    }
+
+    // Alt+Arrow for table row/col ops
+    if alt && a.editing {
+        if vk == 0x28u32 { apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, if shift { 2u64 } else { 1u64 })); return }
+        if vk == 0x26u32 { apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, if shift { 3u64 } else { 2u64 })); return }
+        if vk == 0x27u32 { apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, if shift { 6u64 } else { 4u64 })); return }
+        if vk == 0x25u32 { apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, if shift { 6u64 } else { 5u64 })); return }
+        return
+    }
+
+    // Quick Open navigation
+    if a.quick_open {
+        if vk == 0x26u32 {
+            if a.quick_sel > 0u64 { a.quick_sel -= 1u64 }
+            return
+        }
+        if vk == 0x28u32 {
+            if a.quick_sel + 1u64 < a.quick_items.len() { a.quick_sel += 1u64 }
+            return
+        }
+        if vk == 0x0Du32 {
+            if a.quick_sel < a.quick_items.len() {
+                let p = a.quick_items[a.quick_sel].clone()
+                a.quick_open = false
+                action.can_leave(mut a, 4u64, p)
+            }
+            return
+        }
+        if vk == 0x08u32 {
+            if a.quick_input.len() > 0u64 {
+                let prev = editor.prev_cluster(a.quick_input, a.quick_input.len())
+                a.quick_input = a.quick_input[..prev].clone()
+                action.update_quick_filter(mut a)
+            }
+            return
+        }
+        return
+    }
+
+    // Find bar keys
+    if a.find_open {
+        if vk == 0x0Du32 { action.find_step(mut a, !shift); return }
+        if vk == 0x72u32 || vk == 0x73u32 { // F3
+            action.find_step(mut a, !shift); return
+        }
+        if vk == 0x09u32 {
+            if a.replace_open { a.find_focus = 1u64 - a.find_focus }
+            return
+        }
+        if vk == 0x08u32 {
+            if a.find_focus == 0u64 {
+                if a.find_input.len() > 0u64 {
+                    let prev = editor.prev_cluster(a.find_input, a.find_input.len())
+                    a.find_input = a.find_input[..prev].clone()
+                    action.recompute_matches(mut a)
+                    if a.matches.len() > 0u64 {
+                        a.current_match = 0i64
+                        action.jump_to_block(mut a, a.matches[0u64].block, true)
+                    }
+                }
+            } else if a.replace_input.len() > 0u64 {
+                let prev = editor.prev_cluster(a.replace_input, a.replace_input.len())
+                a.replace_input = a.replace_input[..prev].clone()
+            }
+            return
+        }
+    }
+
+    if vk == 0x72u32 && a.find_open { action.find_step(mut a, !shift); return }
+
+    // Reading mode navigation (when not editing)
+    if !a.editing {
+        let vh = action.body_view_h(a)
+        if vk == 0x22u32 { action.scroll_by_wheel(mut a, vh * 0.88); return }
+        if vk == 0x21u32 { action.scroll_by_wheel(mut a, -vh * 0.88); return }
+        if vk == 0x23u32 { action.scroll_to_y(mut a, 1e9, true); return }
+        if vk == 0x24u32 { action.scroll_to_y(mut a, 0.0, true); return }
+        if vk == 0x26u32 { action.scroll_by_wheel(mut a, -96.0); return }
+        if vk == 0x28u32 { action.scroll_by_wheel(mut a, 96.0); return }
+        if vk == 0x20u32 { action.scroll_by_wheel(mut a, if shift { -vh * 0.85 } else { vh * 0.85 }); return }
+        if vk == 0x4Au32 { action.scroll_by_wheel(mut a, 96.0); return }
+        if vk == 0x4Bu32 { action.scroll_by_wheel(mut a, -96.0); return }
+    }
+
+    // Editing keys
+    if a.editing {
+        if vk == 0x09u32 {
+            // Tab in table moves to next cell, or inserts row on last cell; otherwise indent list
+            handle_tab(mut a, shift)
+            return
+        }
+        if vk == 0x0Du32 {
+            apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, "\n"))
+            a.last_edit_ns = app.now_ns()
+            ensure_caret_visible(mut a)
+            return
+        }
+        if vk == 0x08u32 {
+            apply_edit_pair(mut a, editor.backspace(a.editor, a.doc))
+            a.last_edit_ns = app.now_ns()
+            ensure_caret_visible(mut a)
+            return
+        }
+        if vk == 0x2Eu32 {
+            apply_edit_pair(mut a, editor.delete_forward(a.editor, a.doc))
+            a.last_edit_ns = app.now_ns()
+            ensure_caret_visible(mut a)
+            return
+        }
+        if vk == 0x25u32 {
+            a.editor = editor.move_caret_left(a.editor, a.doc, shift, ctrl)
+            ensure_caret_visible(mut a)
+            return
+        }
+        if vk == 0x27u32 {
+            a.editor = editor.move_caret_right(a.editor, a.doc, shift, ctrl)
+            ensure_caret_visible(mut a)
+            return
+        }
+        if vk == 0x26u32 || vk == 0x28u32 {
+            move_caret_vertical(mut a, vk == 0x28u32, shift)
+            return
+        }
+        if vk == 0x24u32 || vk == 0x23u32 {
+            // Home / End within block line approximated by block start/end; Ctrl+Home/End handled at top of ctrl branch? Add here:
+            let b = a.doc.blocks[a.editor.caret.block]
+            a.editor.caret.offset = if vk == 0x24u32 { 0u32 } else { b.plain.len().to_u32() }
+            if !shift { a.editor.anchor = editor.clear_anchor(a.editor.caret) }
+            ensure_caret_visible(mut a)
+            return
+        }
+    }
+
+    // Plain character typed (from SEV_CHAR when printable, passed via ch)
+    if ch != 0u32 && a.editing && !a.find_open && !a.quick_open {
+        let txt = std.text.from_scalar(ch)
+        apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, txt))
+        a.last_edit_ns = app.now_ns()
+        ensure_caret_visible(mut a)
+    } else if ch != 0u32 && a.find_open {
+        if a.find_focus == 0u64 {
+            a.find_input.push(std.text.from_scalar(ch))
+            action.recompute_matches(mut a)
+            if a.matches.len() > 0u64 {
+                a.current_match = 0i64
+                action.jump_to_block(mut a, a.matches[0u64].block, true)
+            }
+        } else {
+            a.replace_input.push(std.text.from_scalar(ch))
+        }
+    } else if ch != 0u32 && a.quick_open {
+        a.quick_input.push(std.text.from_scalar(ch))
+        action.update_quick_filter(mut a)
+    }
+}
+
+pub fn request_close(mut a: app.App) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.editor.dirty {
+        a.modal = app.MODAL_UNSAVED
+        a.pending_action = 1u64
+        a.pending_open_path = ""
+    } else {
+        action.persist(mut a)
+        ffi.Native.close_window(a.win)
+    }
+}
+
+pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    // Settings panel positioned below settings button (right-aligned, width 276)
+    let panel_w: f32 = 280.0
+    let px = a.win_w - panel_w - 12.0
+    let py = app.HEADER_H + 6.0
+    if !hit_rect(x, y, px, py, panel_w, 430.0) {
+        a.settings_open = false
+        return
+    }
+    let lx = x - px
+    let ly = y - py
+    // Theme swatches row: y in [52..92]
+    if ly >= 52.0 && ly <= 92.0 {
+        for i in 0..5u64 {
+            let sx: f32 = 16.0 + i.to_f32() * 50.0
+            if hit_rect(lx, ly, sx, 0.0, 44.0, 40.0) {
+                action.set_theme(mut a, theme.ui_order(i))
+                return
+            }
+        }
+    }
+    // Font size stepper row y in [132..168]
+    if ly >= 130.0 && ly <= 168.0 {
+        if hit_rect(lx, ly, panel_w - 112.0, 0.0, 32.0, 34.0) {
+            a.font_scale = std.num.clamp(a.font_scale - 0.05, 0.8, 1.6)
+            action.relayout_keep_ratio(mut a); action.persist(mut a)
+            return
+        }
+        if hit_rect(lx, ly, panel_w - 40.0, 0.0, 32.0, 34.0) {
+            a.font_scale = std.num.clamp(a.font_scale + 0.05, 0.8, 1.6)
+            action.relayout_keep_ratio(mut a); action.persist(mut a)
+            return
+        }
+    }
+    // Width segment row y in [176..210]
+    if ly >= 174.0 && ly <= 210.0 {
+        for i in 0..3u64 {
+            if hit_rect(lx, ly, panel_w - 182.0 + i.to_f32() * 54.0, 0.0, 54.0, 32.0) {
+                a.width_mode = i
+                action.relayout_keep_ratio(mut a); action.persist(mut a)
+                return
+            }
+        }
+    }
+    // Toggle rows
+    if ly >= 218.0 && ly <= 248.0 {
+        a.show_line_numbers = !a.show_line_numbers
+        a.session.show_line_numbers = a.show_line_numbers
+        action.relayout_keep_ratio(mut a); action.persist(mut a)
+        return
+    }
+    if ly >= 252.0 && ly <= 282.0 {
+        a.session.auto_save = !a.session.auto_save
+        action.persist(mut a)
+        return
+    }
+    if ly >= 286.0 && ly <= 316.0 {
+        a.offline = !a.offline
+        action.persist(mut a)
+        return
+    }
+    if ly >= 320.0 && ly <= 350.0 {
+        action.toggle_lang(mut a)
+        return
+    }
+    if ly >= 354.0 && ly <= 384.0 {
+        ffi.Native.clear_img_cache()
+        a.notice = i18n.get(a.lang).status_clear_cache_done.clone()
+        a.notice_at_ns = app.now_ns()
+        return
+    }
+    // Body font cycle row y [390..420]? Panel height: keep fonts inside settings panel (extend panel to 470px).
+}

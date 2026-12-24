@@ -1,0 +1,211 @@
+namespace sudu
+
+fn env_flag(name: str) -> bool needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(v) { return v != "0" }
+    false
+}
+
+fn env_str(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+fn fmt_f2(v: f32) -> str {
+    let scaled = (v * 100.0).to_u64()
+    let whole = scaled / 100u64
+    let frac = scaled % 100u64
+    "${whole}.${frac / 10u64}${frac % 10u64}"
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { ffi.Native } { main_body() }
+}
+
+fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let t_start = app.now_ns()
+    let sess = session.default_session()
+    if !env_flag("SUDU_NO_SESSION") {
+        sess = session.load(session.session_file_path())
+    }
+
+    let cli_path = ""
+    let cli_edit = false
+    let args = std.os.args()
+    for i in 0..args.len() {
+        let a = args[i]
+        if a == "--edit" { cli_edit = true }
+        else if !a.starts_with("--") && cli_path.is_empty() { cli_path = a.clone() }
+    }
+    let env_file = env_str("SUDU_OPEN")
+    if !env_file.is_empty() { cli_path = env_file }
+    let env_theme = env_str("SUDU_THEME")
+    if !env_theme.is_empty() {
+        let ti = std.num.parse_u64(env_theme) catch { std.Malformed { .. } => sess.theme_idx, std.Overflow { .. } => sess.theme_idx }
+        sess.theme_idx = std.num.min(ti, 4u64)
+    }
+    if env_flag("SUDU_SIDEBAR") { sess.sidebar_open = true }
+    if env_flag("SUDU_LINENUM") { sess.show_line_numbers = true }
+    let env_lang = env_str("SUDU_LANG")
+    if env_lang == "en" { sess.lang = 1u64 }
+    else if env_lang == "zh" { sess.lang = 0u64 }
+    let env_scale = env_str("SUDU_FONT_SCALE")
+    if !env_scale.is_empty() {
+        let fs = std.num.parse_f64(env_scale) catch { std.Malformed { .. } => 1.0 }
+        sess.font_scale = std.num.clamp(fs.to_f32(), 0.8, 1.6)
+    }
+
+    if env_flag("SUDU_DUMP") {
+        let dd = doc.load(cli_path)
+        let ls: str = ""
+        for i in 0..std.num.min(dd.blocks.len(), 15u64) {
+            let b = dd.blocks[i]
+            let cut = b.plain.floor_char_boundary(std.num.min(b.plain.len(), 25u64))
+            let snippet = b.plain[0..cut].clone()
+            ls.push("blk #${i} kind=${b.kind} h=${b.height_px} y=${doc.block_y(dd, i, layout.BLOCK_GAP)} plain=${snippet} ls=${b.line_start} raw=${b.raw_start}..${b.raw_end}\n")
+        }
+        ls.push("count=${dd.blocks.len()} total_h=${doc.total_height(dd, layout.BLOCK_GAP)} words=${dd.words}\n")
+        for bi2 in 0..dd.blocks.len() {
+            if dd.blocks[bi2].kind == doc.KIND_TABLE {
+                let tb = dd.blocks[bi2]
+                ls.push("TABLE at blk ${bi2} rows=${tb.rows} cols=${tb.cols} cells=${tb.cells.len()} align=${tb.alignments}\n")
+                for ci in 0..std.num.min(tb.cells.len(), 12u64) {
+                    let cc = tb.cells[ci]
+                    ls.push("  cell r=${cc.row} c=${cc.col} cs=${cc.colspan} rs=${cc.rowspan} hdr=${cc.header} text=[${cc.plain}]\n")
+                }
+                break
+            }
+        }
+        std.sys.Stdio.write_out(ls) catch { _ => {} }
+        return 0u8
+    }
+    let pal0 = theme.get(sess.theme_idx)
+    let mx_flag: u64 = if sess.maximized { 1u64 } else { 0u64 }
+    let dark_flag: u32 = if pal0.dark { 1u32 } else { 0u32 }
+    let w = ffi.Native.open_window(sess.win_w.to_f64(), sess.win_h.to_f64(), -1.0, -1.0, mx_flag, dark_flag, sess.lang.to_u32())
+    if w == 0u64 { return 2u8 }
+    defer { ffi.Native.close_window(w) }
+
+    let st = app.init_app(w, sess, cli_path, cli_edit)
+    st.session.win_w = st.win_w
+    st.session.win_h = st.win_h
+    let t_first_draw_start = app.now_ns()
+    viewo.draw_frame(mut st)
+    let ttff_ms = (app.now_ns() - t_start).to_f32() / 1_000_000.0
+
+    let bench_mode = env_flag("SUDU_BENCH")
+
+    let script_mode = env_str("SUDU_AUTOTEST")
+    let shot_dir = env_str("SUDU_SHOT_DIR")
+
+    let running = true
+    let loop_iter: u64 = 0u64
+    let script_step: u64 = 0u64
+
+    while running {
+        loop_iter += 1u64
+        let frame_now = app.now_ns()
+        let dt: f32 = (frame_now - st.last_frame_ns).to_f32() / 1_000_000_000.0
+        if dt <= 0.0 { dt = 0.016 }
+        if dt > 0.1 { dt = 0.1 }
+        st.last_frame_ns = frame_now
+
+        let dirty_frame = false
+
+        // Wait for input when idle (bounded wait so springs/timers/autosave still tick)
+        if loop_iter > 1u64 {
+            let first_ev = ffi.Event { kind: 0u32, button: 0u32, mods: 0u32, a: 0u32, x: 0i32, y: 0i32, wheel: 0i32, extra: 0i32 }
+            let sys_anim = ffi.Native.query_anim_pref() != 0u64
+            let animating = st.scroll_spring.moving() || st.mode_pill_spring.moving() || (st.theme_anim_dur > 0u64 && app.now_ns() - st.theme_anim_start < st.theme_anim_dur)
+            let wait_ms: u32 = 45u32
+            if animating && sys_anim { wait_ms = 8u32 }
+            if st.dragging_sel { wait_ms = 16u32 }
+            if !script_mode.is_empty() { wait_ms = 25u32 }
+            if ffi.Native.poll_event(w, mut first_ev, wait_ms) != 0u32 {
+                if testdrv.handle_one_event(mut st, first_ev) { dirty_frame = true }
+            }
+        }
+
+        // Drain remaining queued events
+        let ev_n: u64 = 0u64
+        while ev_n < 128u64 {
+            let ev = ffi.Event { kind: 0u32, button: 0u32, mods: 0u32, a: 0u32, x: 0i32, y: 0i32, wheel: 0i32, extra: 0i32 }
+            if ffi.Native.poll_event(w, mut ev, 0u32) == 0u32 { break }
+            ev_n += 1u64
+            if testdrv.handle_one_event(mut st, ev) { dirty_frame = true }
+        }
+        ffi.Native.events_clear_strings(w)
+
+        // Advance springs
+        let sys_anim2 = ffi.Native.query_anim_pref() != 0u64
+        if !sys_anim2 {
+            if st.scroll_spring.moving() || st.viewport_y != st.scroll_spring.target {
+                st.scroll_spring.jump(st.scroll_spring.target)
+                st.viewport_y = st.scroll_spring.x
+                dirty_frame = true
+            }
+        } else {
+            if st.scroll_spring.moving() {
+                st.scroll_spring.step(dt)
+                st.viewport_y = st.scroll_spring.x
+                dirty_frame = true
+            }
+            if st.mode_pill_spring.moving() {
+                st.mode_pill_spring.step(dt)
+                dirty_frame = true
+            }
+            if st.theme_anim_dur > 0u64 && app.now_ns() - st.theme_anim_start < st.theme_anim_dur {
+                dirty_frame = true
+            }
+        }
+
+        // Timers: external file check (1s), autosave (1.5s idle), blink, notice fade
+        let t_now = app.now_ns()
+        if testdrv.external_tick(mut st, t_now) { dirty_frame = true }
+        if testdrv.autosave_tick(mut st, t_now) { dirty_frame = true }
+        if st.editing && st.focused && st.modal == app.MODAL_NONE && (t_now - st.last_edit_ns) > 650_000_000u64 {
+            let ph = ((t_now / 530_000_000u64) % 2u64)
+            if ph != st.blink_phase {
+                st.blink_phase = ph
+                dirty_frame = true
+            }
+        }
+        if st.copied_block >= 0i64 && t_now - st.copied_at_ns > 1_550_000_000u64 {
+            st.copied_block = -1i64
+            dirty_frame = true
+        }
+        if !st.notice.is_empty() && t_now - st.notice_at_ns > 3_500_000_000u64 && t_now - st.notice_at_ns < 4_100_000_000u64 {
+            dirty_frame = true
+        }
+        // Pending anchor jump after opening a linked file
+        if !st.pending_anchor.is_empty() {
+            let anc = st.pending_anchor.clone()
+            st.pending_anchor = "".clone()
+            for hi in 0..st.doc.headings.len() {
+                let h = st.doc.headings[hi]
+                if h.slug == anc || h.text == anc {
+                    action.jump_to_block(mut st, h.block, false)
+                    dirty_frame = true
+                    break
+                }
+            }
+        }
+
+        if st.close_now { running = false }
+
+        if dirty_frame { viewo.draw_frame(mut st) }
+
+        if bench_mode {
+            let parse_t0 = app.now_ns()
+            let pd = doc.load(st.path)
+            let parse_ms = (app.now_ns() - parse_t0).to_f32() / 1_000_000.0
+            let line = "SUDU_BENCH ttff_ms=${fmt_f2(ttff_ms)} doc_parse_ms=${fmt_f2(parse_ms)} blocks=${st.doc.blocks.len()} words=${st.doc.words} headings=${st.doc.headings.len()}\n"
+            std.sys.Stdio.write_out(line) catch { _ => {} }
+            running = false
+        } else if !script_mode.is_empty() {
+            let next_step = testscript.script_tick_index(mut st, script_mode, script_step, shot_dir)
+            script_step = next_step.0
+            running = next_step.1
+        }
+    }
+    testdrv.persist_saved_session(mut st)
+    0u8
+}

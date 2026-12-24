@@ -1,0 +1,197 @@
+namespace theme
+
+pub const BLACK_ID: u64 = 4u64
+
+pub const COUNT: u64 = 5u64
+
+pub const NIGHT_ID: u64 = 2u64
+
+pub const PAPER_ID: u64 = 1u64
+
+@derive(Copy) pub struct Palette {
+    pub bg_canvas: u32,
+    pub bg_sidebar: u32,
+    pub bg_surface: u32,
+    pub bg_code: u32,
+    pub bg_hover: u32,
+    pub bg_active: u32,
+    pub text_primary: u32,
+    pub text_secondary: u32,
+    pub text_muted: u32,
+    pub accent: u32,
+    pub selection: u32,
+    pub highlight: u32,
+    pub highlight_current: u32,
+    pub badge_bg: u32,
+    pub badge_text: u32,
+    pub warning: u32,
+    pub border_subtle: u32,
+    pub border_strong: u32,
+    pub swatch: u32,
+    pub danger: u32,
+    pub code_fg: u32,
+    pub str_color: u32,
+    pub num_color: u32,
+}
+
+@derive(Copy) pub struct Theme {
+    pub id: u64,
+    pub dark: bool,
+    pub pal: Palette,
+    pub size: f32,
+    pub line: f32,
+    pub width: f32,
+}
+
+pub const WARM_ID: u64 = 3u64
+
+pub const WHITE_ID: u64 = 0u64
+
+pub fn get(id: u64) -> Theme {
+    match id {
+        0 => Theme {
+            id: 0u64, dark: false, size: 17.0, line: 1.80, width: 760.0,
+            pal: Palette {
+                bg_canvas: rgb(0xFF, 0xFF, 0xFF), bg_sidebar: rgb(0xF6, 0xF6, 0xF7),
+                bg_surface: rgb(0xFF, 0xFF, 0xFF), bg_code: rgb(0xF5, 0xF6, 0xF8),
+                bg_hover: rgb(0xEC, 0xEE, 0xF1), bg_active: rgb(0xE6, 0xEF, 0xF6),
+                text_primary: rgb(0x1D, 0x1D, 0x1F), text_secondary: rgb(0x57, 0x5B, 0x62),
+                text_muted: rgb(0x86, 0x8B, 0x94), accent: rgb(0x2A, 0x6E, 0x91),
+                selection: rgb(0xD4, 0xE8, 0xF5), highlight: rgb(0xFD, 0xF0, 0xBE),
+                highlight_current: rgb(0xFF, 0xBE, 0x6B), badge_bg: rgb(0xFD, 0xF1, 0xD6),
+                badge_text: rgb(0x9E, 0x5D, 0x12), warning: rgb(0xE0, 0x91, 0x2B),
+                border_subtle: rgb(0xEA, 0xEC, 0xEF), border_strong: rgb(0xD8, 0xDC, 0xE2),
+                swatch: rgb(0xFF, 0xFF, 0xFF), danger: rgb(0xE8, 0x11, 0x23),
+                code_fg: rgb(0x9E, 0x4A, 0x2D), str_color: rgb(0x2B, 0x6E, 0x3A), num_color: rgb(0x9A, 0x5B, 0x12),
+            }
+        }
+        1 => Theme {
+            id: 1u64, dark: false, size: 18.0, line: 1.88, width: 740.0,
+            pal: Palette {
+                bg_canvas: rgb(0xFA, 0xF7, 0xF0), bg_sidebar: rgb(0xF3, 0xEF, 0xE5),
+                bg_surface: rgb(0xFD, 0xFB, 0xF7), bg_code: rgb(0xF3, 0xED, 0xE1),
+                bg_hover: rgb(0xEA, 0xE2, 0xD2), bg_active: rgb(0xEF, 0xE2, 0xD5),
+                text_primary: rgb(0x2B, 0x26, 0x20), text_secondary: rgb(0x66, 0x5C, 0x4F),
+                text_muted: rgb(0x8D, 0x81, 0x71), accent: rgb(0xA8, 0x54, 0x2D),
+                selection: rgb(0xEE, 0xDA, 0xC8), highlight: rgb(0xFC, 0xEC, 0xB8),
+                highlight_current: rgb(0xF7, 0xB4, 0x5C), badge_bg: rgb(0xF8, 0xE8, 0xCB),
+                badge_text: rgb(0x8F, 0x4F, 0x14), warning: rgb(0xD9, 0x82, 0x2B),
+                border_subtle: rgb(0xE8, 0xDF, 0xD0), border_strong: rgb(0xD6, 0xC9, 0xB4),
+                swatch: rgb(0xFA, 0xF5, 0xE8), danger: rgb(0xE8, 0x11, 0x23),
+                code_fg: rgb(0xA8, 0x54, 0x2D), str_color: rgb(0x3F, 0x6B, 0x3A), num_color: rgb(0x8F, 0x4F, 0x14),
+            }
+        }
+        3 => Theme {
+            id: 3u64, dark: false, size: 18.0, line: 1.86, width: 740.0,
+            pal: Palette {
+                bg_canvas: rgb(0xF4, 0xEC, 0xD8), bg_sidebar: rgb(0xEC, 0xE2, 0xC9),
+                bg_surface: rgb(0xF8, 0xF1, 0xE0), bg_code: rgb(0xEB, 0xE0, 0xC6),
+                bg_hover: rgb(0xE2, 0xD4, 0xB5), bg_active: rgb(0xE5, 0xD7, 0xBA),
+                text_primary: rgb(0x38, 0x2F, 0x23), text_secondary: rgb(0x6B, 0x5E, 0x4A),
+                text_muted: rgb(0x8E, 0x7F, 0x68), accent: rgb(0x8C, 0x67, 0x38),
+                selection: rgb(0xE3, 0xD2, 0xB1), highlight: rgb(0xFC, 0xE7, 0x9C),
+                highlight_current: rgb(0xF2, 0xA6, 0x49), badge_bg: rgb(0xEF, 0xE0, 0xB9),
+                badge_text: rgb(0x7D, 0x52, 0x16), warning: rgb(0xD4, 0x80, 0x24),
+                border_subtle: rgb(0xE2, 0xD3, 0xB2), border_strong: rgb(0xCE, 0xBC, 0x96),
+                swatch: rgb(0xEF, 0xE3, 0xC6), danger: rgb(0xE8, 0x11, 0x23),
+                code_fg: rgb(0x8C, 0x67, 0x38), str_color: rgb(0x4F, 0x63, 0x2D), num_color: rgb(0x7D, 0x52, 0x16),
+            }
+        }
+        2 => Theme {
+            id: 2u64, dark: true, size: 17.0, line: 1.85, width: 760.0,
+            pal: Palette {
+                bg_canvas: rgb(0x16, 0x18, 0x1D), bg_sidebar: rgb(0x1C, 0x1F, 0x26),
+                bg_surface: rgb(0x22, 0x26, 0x2F), bg_code: rgb(0x1D, 0x20, 0x28),
+                bg_hover: rgb(0x29, 0x2D, 0x38), bg_active: rgb(0x2B, 0x33, 0x3F),
+                text_primary: rgb(0xDC, 0xDF, 0xE6), text_secondary: rgb(0x9C, 0xA3, 0xB0),
+                text_muted: rgb(0x6E, 0x75, 0x82), accent: rgb(0xD4, 0x91, 0x5F),
+                selection: rgb(0x2D, 0x3C, 0x4B), highlight: rgb(0x47, 0x3A, 0x18),
+                highlight_current: rgb(0x9A, 0x57, 0x1A), badge_bg: rgb(0x3A, 0x2D, 0x18),
+                badge_text: rgb(0xF2, 0xBA, 0x68), warning: rgb(0xEC, 0xA0, 0x42),
+                border_subtle: rgb(0x27, 0x2B, 0x35), border_strong: rgb(0x36, 0x3C, 0x4A),
+                swatch: rgb(0x1C, 0x1F, 0x26), danger: rgb(0xE8, 0x11, 0x23),
+                code_fg: rgb(0xE5, 0xA8, 0x6B), str_color: rgb(0x8F, 0xC8, 0x8A), num_color: rgb(0xF2, 0xBA, 0x68),
+            }
+        }
+        _ => Theme {
+            id: 4u64, dark: true, size: 17.0, line: 1.85, width: 760.0,
+            pal: Palette {
+                bg_canvas: rgb(0, 0, 0), bg_sidebar: rgb(0x0A, 0x0A, 0x0C),
+                bg_surface: rgb(0x14, 0x14, 0x16), bg_code: rgb(0x0E, 0x0E, 0x10),
+                bg_hover: rgb(0x1B, 0x1B, 0x1F), bg_active: rgb(0x18, 0x24, 0x36),
+                text_primary: rgb(0xE2, 0xE2, 0xE7), text_secondary: rgb(0x8E, 0x8E, 0x93),
+                text_muted: rgb(0x5C, 0x5C, 0x62), accent: rgb(0x0A, 0x84, 0xFF),
+                selection: rgb(0x16, 0x38, 0x5C), highlight: rgb(0x3D, 0x31, 0x12),
+                highlight_current: rgb(0x8C, 0x4E, 0x12), badge_bg: rgb(0x2E, 0x23, 0x12),
+                badge_text: rgb(0xF5, 0xB8, 0x64), warning: rgb(0xF5, 0xA6, 0x23),
+                border_subtle: rgba(0xFF, 0xFF, 0xFF, 0.08), border_strong: rgba(0xFF, 0xFF, 0xFF, 0.12),
+                swatch: rgb(0, 0, 0), danger: rgb(0xE8, 0x11, 0x23),
+                code_fg: rgb(0x6C, 0xB6, 0xFF), str_color: rgb(0x6F, 0xD0, 0x88), num_color: rgb(0xF5, 0xB8, 0x64),
+            }
+        }
+    }
+}
+
+pub fn mix_pal(a: Palette, b: Palette, t: f32) -> Palette {
+    Palette {
+        bg_canvas: mix_rgba(a.bg_canvas, b.bg_canvas, t),
+        bg_sidebar: mix_rgba(a.bg_sidebar, b.bg_sidebar, t),
+        bg_surface: mix_rgba(a.bg_surface, b.bg_surface, t),
+        bg_code: mix_rgba(a.bg_code, b.bg_code, t),
+        bg_hover: mix_rgba(a.bg_hover, b.bg_hover, t),
+        bg_active: mix_rgba(a.bg_active, b.bg_active, t),
+        text_primary: mix_rgba(a.text_primary, b.text_primary, t),
+        text_secondary: mix_rgba(a.text_secondary, b.text_secondary, t),
+        text_muted: mix_rgba(a.text_muted, b.text_muted, t),
+        accent: mix_rgba(a.accent, b.accent, t),
+        selection: mix_rgba(a.selection, b.selection, t),
+        highlight: mix_rgba(a.highlight, b.highlight, t),
+        highlight_current: mix_rgba(a.highlight_current, b.highlight_current, t),
+        badge_bg: mix_rgba(a.badge_bg, b.badge_bg, t),
+        badge_text: mix_rgba(a.badge_text, b.badge_text, t),
+        warning: mix_rgba(a.warning, b.warning, t),
+        border_subtle: mix_rgba(a.border_subtle, b.border_subtle, t),
+        border_strong: mix_rgba(a.border_strong, b.border_strong, t),
+        swatch: mix_rgba(a.swatch, b.swatch, t),
+        danger: mix_rgba(a.danger, b.danger, t),
+        code_fg: mix_rgba(a.code_fg, b.code_fg, t),
+        str_color: mix_rgba(a.str_color, b.str_color, t),
+        num_color: mix_rgba(a.num_color, b.num_color, t),
+    }
+}
+
+pub fn mix_rgba(a: u32, b: u32, t: f32) -> u32 {
+    let tt = std.num.clamp(t, 0.0, 1.0)
+    let ar = (a & 0xFFu32).to_f32()
+    let ag = ((a >> 8u32) & 0xFFu32).to_f32()
+    let ab = ((a >> 16u32) & 0xFFu32).to_f32()
+    let aa = ((a >> 24u32) & 0xFFu32).to_f32()
+    let br = (b & 0xFFu32).to_f32()
+    let bg = ((b >> 8u32) & 0xFFu32).to_f32()
+    let bb = ((b >> 16u32) & 0xFFu32).to_f32()
+    let ba = ((b >> 24u32) & 0xFFu32).to_f32()
+    let r = (ar + (br - ar) * tt).to_u64()
+    let g = (ag + (bg - ag) * tt).to_u64()
+    let bl = (ab + (bb - ab) * tt).to_u64()
+    let al = (aa + (ba - aa) * tt).to_u64()
+    rgba(r, g, bl, al.to_f32() / 255.0)
+}
+
+pub fn rgb(r: u64, g: u64, b: u64) -> u32 {
+    (r | (g << 8u64) | (b << 16u64) | 0xFF000000u64).to_u32()
+}
+
+pub fn rgba(r: u64, g: u64, b: u64, a: f32) -> u32 {
+    let ai: u64 = (a * 255.0).to_u64()
+    (r | (g << 8u64) | (b << 16u64) | (ai << 24u64)).to_u32()
+}
+
+pub fn ui_order(pos: u64) -> u64 {
+    match pos {
+        0 => 0u64
+        1 => 1u64
+        2 => 3u64
+        3 => 2u64
+        _ => 4u64
+    }
+}

@@ -1,0 +1,166 @@
+namespace img
+
+pub fn complete_image_task(mut a: app.App, task_id: u64) needs { ffi.Native } {
+    let found_block: u64 = u64.MAX
+    for bi in 0..a.doc.blocks.len() {
+        if a.doc.blocks[bi].kind != doc.KIND_IMG { continue }
+        if a.images.get_view(bi) is .Some(s) {
+            if s.task_id == task_id {
+                found_block = bi
+                break
+            }
+        }
+    }
+    if found_block == u64.MAX { return }
+    let dims: Vec<f32> = [0.0f32, 0.0f32]
+    let cur_tid: u64 = match a.images.get_view(found_block) {
+        .Some(v) => v.task_id,
+        .None => return,
+    }
+    let gpu = ffi.Native.take_decoded_image(a.win, cur_tid, mut dims)
+    if gpu != 0u64 {
+        if a.images.get_view(found_block) is .Some(s_old) {
+            let ns = s_old.to_owned()
+            if ns.gpu_img != 0u64 { ffi.Native.free_image(ns.gpu_img) }
+            ns.gpu_img = gpu
+            ns.state = 2u64
+            ns.logical_w = if dims[0] > 10.0 { dims[0] } else { ns.logical_w }
+            ns.logical_h = if dims[1] > 10.0 { dims[1] } else { ns.logical_h }
+            ns.loaded_at = app.now_ns()
+            a.images.insert(found_block, move ns)
+        }
+        let b = a.doc.blocks[found_block].clone()
+        let cap_h: f32 = if b.img_alt.is_empty() { 6.0 } else { 34.0 }
+        let cw = app.content_width(a)
+        let draw_w = dims[0]
+        let draw_h = dims[1]
+        if draw_w > 0.0 {
+            let sc = std.num.min(cw / draw_w, 1.0)
+            draw_w *= sc
+            draw_h *= sc
+            if draw_h > 560.0 {
+                draw_h = 560.0
+                draw_w = std.num.min(cw, dims[0] * (560.0 / dims[1]))
+            }
+        }
+        doc.set_block_height(mut a.doc, found_block, draw_h + cap_h + 18.0)
+        layout.invalidate_block(mut a.cache, b.id)
+        a.doc_rev += 1u64
+    } else {
+        if a.images.get_view(found_block) is .Some(s_old) {
+            let ns = s_old.to_owned()
+            ns.state = 3u64
+            a.images.insert(found_block, move ns)
+        }
+    }
+}
+
+pub fn draw_image_block(mut a: app.App, bi: u64, ox: f32, oy: f32, cw: f32, block_h: f32, pal: theme.Palette, lang: u64) needs { ffi.Native } {
+    let b = a.doc.blocks[bi]
+    let s_opt: Option<app.ImageSlot> = match a.images.get_view(bi) {
+        .Some(s) => .Some(s.to_owned())
+        .None => .None
+    }
+    let key = doc.resolve_image_path(b.img_src, a.path)
+    let is_remote = key.starts_with("http://") || key.starts_with("https://")
+    let strings = i18n.get(lang)
+
+    if s_opt is .Some(s) && s.state == 2u64 && s.gpu_img != 0u64 {
+        let avail_h = block_h - (if b.img_alt.is_empty() { 14.0 } else { 46.0 })
+        let dw = s.logical_w
+        let dh = s.logical_h
+        if dw > 0.0 {
+            let sc = std.num.min(cw / dw, 1.0)
+            dw *= sc
+            dh *= sc
+            if dh > avail_h {
+                dw *= avail_h / dh
+                dh = avail_h
+            }
+        }
+        let ix = ox + (cw - dw) * 0.5
+        let iy = oy + 6.0
+        // Subtle fade-in over 160ms when image first appears (Tone UI gentle entrance)
+        let alpha: f32 = 1.0
+        let sys_anim = ffi.Native.query_anim_pref() != 0u64
+        if sys_anim && s.loaded_at > 0u64 {
+            let dt_ns = app.now_ns() - s.loaded_at
+            alpha = std.num.clamp(dt_ns.to_f32() / 160_000_000.0, 0.0, 1.0)
+        }
+        // Paper-like hairline frame behind transparent images
+        ffi.Native.fill_round_rect(a.win, ix - 1.0, iy - 1.0, dw + 2.0, dh + 2.0, 6.0, pal.border_subtle)
+        ffi.Native.draw_image(a.win, s.gpu_img, ix, iy, dw, dh, alpha)
+        if !b.img_alt.is_empty() {
+            let cy = oy + dh + 12.0
+            let _ht = ffi.Native.draw_text(a.win, b.img_alt, ix, cy, dw, 13.0, pal.text_muted, 0u32, 400u32, 1u32, 0u32)
+        }
+        return
+    }
+
+    // Placeholder box
+    let ph_h = std.num.max(120.0, block_h - (if b.img_alt.is_empty() { 18.0 } else { 50.0 }))
+    let px = ox + (cw - (cw * 0.78)) * 0.5
+    let pw = cw * 0.78
+    let py = oy + 6.0
+    ffi.Native.fill_round_rect(a.win, px, py, pw, ph_h, 8.0, pal.bg_code)
+    ffi.Native.stroke_round_rect(a.win, px, py, pw, ph_h, 8.0, pal.border_subtle, 1.0)
+    ffi.Native.draw_icon(a.win, 34u32, px + pw * 0.5 - 12.0, py + ph_h * 0.5 - 32.0, 24.0, pal.text_muted, 1.0)
+    let label = if is_remote && a.offline {
+        "[${strings.status_fmt_md}]  ${b.img_src}".clone()
+    } else if s_opt is .Some(s) && s.state == 3u64 {
+        " ".clone()
+    } else {
+        strings.status_loading_img.clone()
+    }
+    let final_label = if is_remote && a.offline {
+        "${strings.status_fmt_md}: ${b.img_src}"
+    } else if s_opt is .Some(s) && s.state == 3u64 {
+        "${strings.status_img_missing}  ${b.img_alt}"
+    } else {
+        label
+    }
+    let _ht = ffi.Native.draw_text(a.win, final_label, px + 12.0, py + ph_h * 0.5 - 4.0, pw - 24.0, 13.0, pal.text_muted, 0u32, 400u32, 1u32, 0u32)
+    if !b.img_alt.is_empty() {
+        let _ht = ffi.Native.draw_text(a.win, b.img_alt, ox, oy + ph_h + 12.0, cw, 13.0, pal.text_muted, 0u32, 400u32, 1u32, 0u32)
+    }
+}
+
+pub fn sync_images(mut a: app.App, visible_first: u64, visible_last: u64) needs { ffi.Native } {
+    if a.doc.blocks.is_empty() { return }
+    let first_b = if visible_first > 2u64 { visible_first - 2u64 } else { 0u64 }
+    let last_b = std.num.min(visible_last + 6u64, a.doc.blocks.len())
+    if last_b <= first_b { return }
+    let base_dir = std.path.parent(a.path) catch { std.NotFound { .. } => "".clone() }
+    let offline = a.offline
+    for bi in first_b..last_b {
+        if a.doc.blocks[bi].kind != doc.KIND_IMG { continue }
+        let src = a.doc.blocks[bi].img_src.clone()
+        if src.is_empty() { continue }
+        if src.starts_with("data:") { continue }
+        let has_ready = false
+        if a.images.get_view(bi) is .Some(s) {
+            if s.key == src && (s.state == 2u64 || s.state == 1u64) {
+                has_ready = true
+            }
+        }
+        if has_ready { continue }
+        if offline && (src.starts_with("http://") || src.starts_with("https://")) {
+            if a.images.get_view(bi) is .Some(s_off) {
+                if s_off.state != 4u64 {
+                    let so = s_off.to_owned()
+                    so.state = 4u64
+                    a.images.insert(bi, so)
+                }
+            } else {
+                a.images.insert(bi, app.ImageSlot { key: src.clone(), task_id: 0u64, state: 4u64, gpu_img: 0u64, logical_w: 640.0, logical_h: 240.0, requested_at: app.now_ns(), loaded_at: 0u64 })
+            }
+            continue
+        }
+        let task_id = a.next_task_id
+        a.next_task_id += 1u64
+        let slot = app.ImageSlot { key: src.clone(), task_id, state: 1u64, gpu_img: 0u64, logical_w: 640.0, logical_h: 240.0, requested_at: app.now_ns(), loaded_at: 0u64 }
+        a.images.insert(bi, move slot)
+        let req_id = ffi.Native.image_request(a.win, task_id, src, base_dir, 1600u32)
+        let _r = req_id
+    }
+}

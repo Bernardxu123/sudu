@@ -1,0 +1,291 @@
+namespace view
+
+pub fn apply_palette_to_layouts(mut a: app.App) needs { ffi.Native } {
+    // Update DirectWrite color palettes in-place for all cached layouts (zero re-shaping on theme color transition)
+    let pal = a.pal
+    let keys = a.cache.entries.keys_view()
+    for i in 0..keys.len() {
+        if a.cache.entries.get_view(keys[i]) is .Some(bl) {
+            if bl.rich != 0u64 {
+                ffi.Native.rich_set_palette(bl.rich, pal.text_primary, pal.accent, pal.code_fg, pal.text_muted, pal.str_color, pal.num_color)
+            }
+            for ci in 0..bl.cells_geo.len() {
+                let cg = bl.cells_geo[ci]
+                if cg.layout_h != 0u64 {
+                    ffi.Native.rich_set_palette(cg.layout_h, pal.text_primary, pal.accent, pal.code_fg, pal.text_muted, pal.str_color, pal.num_color)
+                }
+            }
+        }
+    }
+}
+
+fn build_preedit_rich(mut a: app.App, bi: u64, pre_text: str, caret_off: u32) -> u64 needs { ffi.Native } {
+    let b = a.doc.blocks[bi]
+    let fs = if a.doc.format != doc.FMT_MD { app.body_size(a) * 0.94 } else { layout.font_size_for_block(app.body_size(a), b.kind, b.level) }
+    let lh = (fs * app.line_mult(a)).max(fs * 1.35)
+    let at = std.num.min(caret_off.to_u64(), b.plain.len())
+    let txt = "${b.plain[0..at]}${pre_text}${b.plain[at..]}"
+    let spans: Vec<ffi.TextSpan> = []
+    if at > 0 { spans.push(ffi.TextSpan { start: 0u32, end: at.to_u32(), flags: 0u32, align: 0u32, color: 0u32, mono_font: 0u32 }) }
+    spans.push(ffi.TextSpan { start: at.to_u32(), end: (at + pre_text.len()).to_u32(), flags: 32u32, align: 0u32, color: 1u32, mono_font: 0u32 })
+    if at < b.plain.len() { spans.push(ffi.TextSpan { start: (at + pre_text.len()).to_u32(), end: txt.len().to_u32(), flags: 0u32, align: 0u32, color: 0u32, mono_font: 0u32 }) }
+    let h = ffi.Native.rich_create(txt, spans, app.content_width(a) - 22.0, fs, lh, 0u32, if b.kind == doc.KIND_CODE { 1u32 } else { 0u32 }, 0u64, a.lang.to_u32())
+    ffi.Native.rich_set_palette(h, a.pal.text_primary, a.pal.accent, a.pal.code_fg, a.pal.text_muted, a.pal.str_color, a.pal.num_color)
+    h
+}
+
+pub fn draw_body(mut a: app.App) needs { ffi.Native } {
+    let pal = a.pal
+    let side = if a.sidebar_open { app.SIDEBAR_W } else { 0.0 }
+    let ln_w = if a.show_line_numbers { app.LINENUM_W } else { 0.0 }
+    let body_h = action.body_view_h(a)
+    let body_top = app.HEADER_H
+    ffi.Native.push_clip(a.win, side, body_top, a.win_w - side, body_h)
+
+    // Line number gutter background (muted contrast column on far left of document pane)
+    if a.show_line_numbers {
+        ffi.Native.fill_rect(a.win, side, body_top, ln_w, body_h, pal.bg_sidebar)
+        ffi.Native.fill_rect(a.win, side + ln_w - 1.0, body_top, 1.0, body_h, pal.border_subtle)
+    }
+
+    let origin_x = action.content_origin_x(a)
+    let cw = app.content_width(a)
+    let local_top = a.viewport_y
+    let local_bot = local_top + body_h
+
+    // Overscan 800px above/below viewport for instant fling scrolling without blank blocks
+    let ov_start = std.num.max(0.0, local_top - 800.0)
+    let ov_end = local_bot + 900.0
+    let first_bi = doc.block_at_y(a.doc, ov_start, layout.BLOCK_GAP)
+    let last_bi = doc.block_at_y(a.doc, ov_end, layout.BLOCK_GAP)
+    if last_bi + 8u64 < a.doc.blocks.len() { last_bi += 8u64 }
+
+    // Ensure & draw visible blocks
+    ffi.Native.push_clip(a.win, origin_x - 30.0, body_top, cw + 60.0, body_h)
+    let by_iter = doc.block_y(a.doc, first_bi, layout.BLOCK_GAP)
+    let bi = first_bi
+    while bi <= last_bi && bi < a.doc.blocks.len() {
+        let bh = a.doc.blocks[bi].height_px
+        let screen_y = (by_iter - local_top) + app.HEADER_H
+        // Skip blocks completely offscreen (except inside loop estimate mismatches)
+        if screen_y + bh > app.HEADER_H - 20.0 && screen_y < app.HEADER_H + body_h + 20.0 {
+            let b = a.doc.blocks[bi].clone()
+            // Update Fenwick height for visible blocks lazily via layout.ensure_block
+            let is_caret_blk = a.editing && bi == a.editor.caret.block
+            let pre_txt = if is_caret_blk { a.preedit.clone() } else { "".clone() }
+            let caret_off_plain = if is_caret_blk { a.editor.caret.offset } else { 0u32 }
+            // If block is caret block and has preedit, disable cached hit by passing non-matching rev? ensure_block checks editing flag & preedit length:
+            // We handle preedit shaping in a non-cached helper below when preedit is non-empty.
+            let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "".clone(), a.pal, a.lang)
+            if a.temp_rich != 0u64 {
+                ffi.Native.rich_release(a.temp_rich)
+                a.temp_rich = 0u64
+            }
+            let draw_bl = bl
+            if is_caret_blk && !pre_txt.is_empty() {
+                let h = build_preedit_rich(mut a, bi, pre_txt, caret_off_plain)
+                a.temp_rich = h
+                draw_bl.rich = h
+            }
+            viewb.draw_one_block(mut a, bi, origin_x, screen_y, cw, draw_bl)
+            // Read updated block height from doc (set_block_height may have changed prefix_y of subsequent blocks)
+            by_iter = doc.block_y(a.doc, bi + 1u64, layout.BLOCK_GAP)
+        } else {
+            by_iter = doc.block_y(a.doc, bi + 1u64, layout.BLOCK_GAP)
+        }
+        bi += 1u64
+    }
+    ffi.Native.pop_clip(a.win)
+
+    // Draw line numbers for visible blocks (outside main text clip so not covered by code bg)
+    if a.show_line_numbers {
+        draw_line_numbers(mut a, first_bi, last_bi, side, ln_w, body_h, body_top, origin_x)
+    }
+
+    // Floating scrollbar (6px, right side of document area)
+    let total_h = doc.total_height(a.doc, layout.BLOCK_GAP)
+    if total_h > body_h + 2.0 {
+        let track_h = body_h - 16.0
+        let thumb_h = std.num.max(body_h / total_h * track_h, 28.0)
+        let max_s = std.num.max(total_h - body_h, 1.0)
+        let frac = std.num.clamp(a.viewport_y / max_s, 0.0, 1.0)
+        let ty = body_top + 8.0 + (track_h - thumb_h) * frac
+        let tx = if a.sidebar_open { a.win_w - 8.0 } else { a.win_w - 8.0 }
+        rr(a.win, tx, ty, 4.0, thumb_h, 2.0, theme.rgba(0x80, 0x86, 0x90, 0.35))
+    }
+
+    ffi.Native.pop_clip(a.win)
+
+    // Image preloading for near-viewport image blocks
+    img.sync_images(mut a, first_bi, last_bi)
+}
+
+pub fn draw_header(mut a: app.App) needs { ffi.Native } {
+    let pal = a.pal
+    ffi.Native.fill_rect(a.win, 0.0, 0.0, a.win_w, app.HEADER_H, pal.bg_canvas)
+    ffi.Native.fill_rect(a.win, 0.0, app.HEADER_H - 1.0, a.win_w, 1.0, pal.border_subtle)
+
+    let s = i18n.get(a.lang)
+    icon_btn(mut a, input.BTN_SIDEBAR, 0u32, 8.0, 6.0, 28.0, 28.0, pal.text_secondary, pal.text_primary, a.sidebar_open, false)
+    let left_x: f32 = 44.0
+    if a.editing || a.editor.dirty {
+        icon_btn(mut a, input.BTN_SAVE, 7u32, 42.0, 6.0, 28.0, 28.0, pal.text_secondary, pal.accent, false, false)
+        left_x = 76.0
+    }
+
+    // Filename + dirty dot
+    let fname = if a.path.is_empty() { s.app_name.clone() } else { doc.path_file_name(a.path) }
+    txt(a.win, fname, left_x, 11.0, a.win_w * 0.38, 13.5, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+    if a.editor.dirty {
+        let fw = layout.measure_text_w(a.win, fname, 13.5, 0u32, 400u32)
+        ffi.Native.draw_circle(a.win, left_x + fw + 10.0, app.HEADER_H * 0.5, 3.0, pal.warning)
+    }
+
+    // Right controls from right edge
+    let r0 = a.win_w - 34.0
+    icon_btn(mut a, input.BTN_CLOSE, 18u32, r0, 4.0, 32.0, 32.0, pal.text_secondary, pal.text_primary, false, true)
+    icon_btn(mut a, input.BTN_MAX, if a.maximized { 31u32 } else { 30u32 }, r0 - 34.0, 4.0, 32.0, 32.0, pal.text_secondary, pal.text_primary, false, false)
+    icon_btn(mut a, input.BTN_MIN, 29u32, r0 - 68.0, 4.0, 32.0, 32.0, pal.text_secondary, pal.text_primary, false, false)
+
+    let rx = r0 - 68.0 - 40.0
+    // '?' icon for shortcuts
+    icon_btn_text(mut a, rx, 7.0, "?", input.BTN_ABOUT, pal)
+    rx -= 36.0
+    icon_btn(mut a, input.BTN_SETTINGS, 6u32, rx, 7.0, 32.0, 26.0, pal.text_secondary, pal.text_primary, a.settings_open, false)
+    rx -= 36.0
+    icon_btn(mut a, input.BTN_FIND, 4u32, rx, 7.0, 32.0, 26.0, pal.text_secondary, pal.text_primary, a.find_open, false)
+
+    // Mode pill: 阅读 / 编辑
+    rx -= 38.0
+    let pill_w: f32 = 136.0
+    let px = rx - pill_w
+    let py: f32 = 6.0
+    rr(a.win, px, py, pill_w, 28.0, 8.0, pal.bg_code)
+    let seg_w = pill_w * 0.5
+    let target_seg: f32 = if a.editing { 1.0 } else { 0.0 }
+    a.mode_pill_spring.retarget(target_seg)
+    let seg_x = px + a.mode_pill_spring.x * seg_w
+    rr(a.win, seg_x + 2.0, py + 2.0, seg_w - 4.0, 24.0, 6.0, pal.bg_surface)
+    icon(a.win, 2u32, seg_x + 8.0, py + 6.5, 15.0, if !a.editing { pal.accent } else { pal.text_secondary })
+    txt(a.win, s.read_mode, seg_x + 26.0, py, seg_w - 28.0, 12.5, if !a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, 400u32, 0u32, 1u32)
+    icon(a.win, 3u32, seg_x + seg_w + 8.0, py + 6.5, 15.0, if a.editing { pal.accent } else { pal.text_secondary })
+    txt(a.win, s.edit_mode, seg_x + seg_w + 26.0, py, seg_w - 28.0, 12.5, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, 400u32, 0u32, 1u32)
+
+    rx -= (pill_w + 4.0)
+    // Language badge icon (32 = globe icon we appended)
+    icon_btn(mut a, input.BTN_LANG, 32u32, rx - 32.0, 7.0, 32.0, 26.0, pal.text_secondary, pal.text_primary, false, false)
+}
+
+fn draw_line_numbers(mut a: app.App, first_bi: u64, last_bi: u64, side_x: f32, ln_w: f32, body_h: f32, body_top: f32, origin_x: f32) needs { ffi.Native } {
+    let pal = a.pal
+    ffi.Native.push_clip(a.win, side_x, body_top, ln_w - 1.0, body_h)
+    let bi = first_bi
+    let drawn_lines = Map.new<u64, bool>()
+    while bi <= last_bi && bi < a.doc.blocks.len() {
+        let by = doc.block_y(a.doc, bi, layout.BLOCK_GAP) - a.viewport_y + app.HEADER_H
+        let b = a.doc.blocks[bi]
+        let bh = b.height_px
+        if by + bh > body_top && by < body_top + body_h {
+            let fs = layout.font_size_for_block(app.body_size(a), b.kind, b.level) * 0.68
+            // If block spans multiple source lines (code/paragraph wrap), draw source line_start at block top
+            // and additional source line numbers spaced by code line height when in code block
+            let top_ln = b.line_start
+            if b.kind == doc.KIND_CODE {
+                let lines_txt = b.plain.split("\n")
+                let lh_code = app.body_size(a) * 0.94 * 1.5
+                let pad_top = 14.0
+                for li in 0..std.num.min(lines_txt.len(), 500u64) {
+                    let sy = by + pad_top + li.to_f32() * lh_code + 2.0
+                    if sy >= body_top && sy < body_top + body_h - 14.0 {
+                        let ln_num = top_ln + li
+                        if !drawn_lines.contains(ln_num) {
+                            drawn_lines.insert(ln_num, true)
+                            txt(a.win, "${ln_num}", side_x + 2.0, sy, ln_w - 16.0, fs, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
+                        }
+                    }
+                }
+            } else {
+                if by + 4.0 >= body_top - 8.0 {
+                    txt(a.win, "${top_ln}", side_x + 2.0, by + 6.0, ln_w - 16.0, fs, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
+                }
+            }
+        }
+        bi += 1u64
+    }
+    ffi.Native.pop_clip(a.win)
+}
+
+pub fn draw_sidebar(mut a: app.App) needs { ffi.Native } {
+    if !a.sidebar_open { return }
+    let pal = a.pal
+    ffi.Native.fill_rect(a.win, 0.0, app.HEADER_H, app.SIDEBAR_W, a.win_h - app.HEADER_H, pal.bg_sidebar)
+    ffi.Native.fill_rect(a.win, app.SIDEBAR_W - 1.0, app.HEADER_H, 1.0, a.win_h - app.HEADER_H, pal.border_subtle)
+    let s = i18n.get(a.lang)
+    txt(a.win, s.outline, 16.0, app.HEADER_H + 12.0, 120.0, 12.5, pal.text_secondary, 0u32, 600u32, 0u32, 0u32)
+    txt(a.win, "${a.doc.headings.len()}", app.SIDEBAR_W - 44.0, app.HEADER_H + 12.0, 28.0, 12.0, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
+
+    if a.doc.headings.len() == 0u64 {
+        txt(a.win, s.no_headings, 16.0, app.HEADER_H + 48.0, app.SIDEBAR_W - 32.0, 13.0, pal.text_muted, 0u32, 400u32, 0u32, 0u32)
+        return
+    }
+    // Track active heading by current scroll position + 100px
+    let cur_y = a.viewport_y + 100.0
+    let active_h: i64 = -1i64
+    for hi in 0..a.doc.headings.len() {
+        if doc.block_y(a.doc, a.doc.headings[hi].block, layout.BLOCK_GAP) <= cur_y { active_h = hi.to_i64() }
+        else { break }
+    }
+
+    ffi.Native.push_clip(a.win, 0.0, app.HEADER_H + 36.0, app.SIDEBAR_W, a.win_h - app.HEADER_H - app.STATUS_H - 36.0)
+    let row_y = app.HEADER_H + 44.0
+    for hi in 0..a.doc.headings.len() {
+        if row_y > a.win_h - app.STATUS_H { break }
+        if row_y + 28.0 > app.HEADER_H + 36.0 {
+            let h = a.doc.headings[hi]
+            let is_act = active_h.to_u64() == hi
+            let hovered = a.mouse_x >= 4.0 && a.mouse_x <= app.SIDEBAR_W - 4.0 && a.mouse_y >= row_y && a.mouse_y <= row_y + 28.0
+            if is_act { rr(a.win, 6.0, row_y, app.SIDEBAR_W - 12.0, 28.0, 6.0, pal.bg_active) }
+            else if hovered { rr(a.win, 6.0, row_y, app.SIDEBAR_W - 12.0, 28.0, 6.0, pal.bg_hover) }
+            if is_act { rr(a.win, 6.0, row_y + 6.0, 3.0, 16.0, 1.5, pal.accent) }
+            let indent = std.num.min((h.level - 1u64).to_f32() * 13.0, 52.0)
+            let col = if is_act { pal.text_primary } else { pal.text_secondary }
+            txt(a.win, h.text, 16.0 + indent, row_y, app.SIDEBAR_W - 24.0 - indent, 12.5, col, 0u32, if is_act { 600u32 } else { 400u32 }, 0u32, 1u32)
+        }
+        row_y += 30.0
+    }
+    ffi.Native.pop_clip(a.win)
+}
+
+fn icon(win: u64, id: u32, x: f32, y: f32, size: f32, col: u32) needs { ffi.Native } {
+    ffi.Native.draw_icon(win, id, x, y, size, col, 1.0)
+}
+
+pub fn icon_btn(mut a: app.App, code: u64, id: u32, x: f32, y: f32, w: f32, h: f32, normal_c: u32, hover_c: u32, active: bool, is_danger: bool) needs { ffi.Native } {
+    let hovered = a.mouse_x >= x && a.mouse_x <= x + w && a.mouse_y >= y && a.mouse_y <= y + h
+    if active || hovered {
+        let bg = if is_danger && hovered { a.pal.danger } else if active { a.pal.bg_active } else { a.pal.bg_hover }
+        rr(a.win, x, y, w, h, 6.0, bg)
+    }
+    let col = if is_danger && hovered { theme.rgb(0xFF, 0xFF, 0xFF) } else if active { a.pal.accent } else if hovered { hover_c } else { normal_c }
+    icon(a.win, id, x + (w - 17.0) * 0.5, y + (h - 17.0) * 0.5, 17.0, col)
+}
+
+fn icon_btn_text(mut a: app.App, x: f32, y: f32, label: str, code: u64, pal: theme.Palette) needs { ffi.Native } {
+    let hovered = a.mouse_x >= x && a.mouse_x <= x + 32.0 && a.mouse_y >= y && a.mouse_y <= y + 26.0
+    if hovered || code == input.BTN_ABOUT && a.about_open {
+        rr(a.win, x, y, 32.0, 26.0, 6.0, pal.bg_hover)
+    }
+    txt(a.win, label, x, y, 32.0, 13.0, if hovered { pal.text_primary } else { pal.text_secondary }, 1u32, 600u32, 1u32, 1u32)
+}
+
+fn rr(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) needs { ffi.Native } {
+    if w > 0.0 && h > 0.0 { ffi.Native.fill_round_rect(win, x, y, w, h, r, col) }
+}
+
+fn sr(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32, t: f32) needs { ffi.Native } {
+    if w > 0.0 && h > 0.0 { ffi.Native.stroke_round_rect(win, x, y, w, h, r, col, t) }
+}
+
+fn txt(win: u64, s: str, x: f32, y: f32, w: f32, size: f32, col: u32, fk: u32, weight: u32, align: u32, vc: u32) needs { ffi.Native } {
+    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, fk, weight, align, vc) }
+}

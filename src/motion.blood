@@ -1,0 +1,64 @@
+namespace motion
+
+pub fn Spring.step(mut s: Spring, dt_raw: f32) -> bool {
+    let dt: f32 = dt_raw
+    if !(dt > 0.0) { return false }
+    if dt > 0.1 { dt = 0.1 }
+    let remaining: f32 = dt
+    while remaining > 0.0 {
+        let h: f32 = if remaining > 0.0166 { 0.0166 } else { remaining }
+        remaining -= h
+        let w: f32 = s.omega
+        let a: f32 = s.x - s.target
+        let b: f32 = s.v + w * a
+        let e: f32 = std.f32.exp(-w * h)
+        s.x = s.target + (a + b * h) * e
+        s.v = (s.v - w * b * h) * e
+    }
+    let dx = s.x - s.target
+    let adx = if dx < 0.0 { -dx } else { dx }
+    let av = if s.v < 0.0 { -s.v } else { s.v }
+    if adx <= s.eps && av < 4.0 {
+        s.x = s.target
+        s.v = 0.0
+        return false
+    }
+    true
+}
+
+pub fn ease_in_out(t: f32) -> f32 {
+    let c = std.num.clamp(t, 0.0, 1.0)
+    if c < 0.5 { 4.0 * c * c * c } else { 1.0 - (-2.0 * c + 2.0) * (-2.0 * c + 2.0) * (-2.0 * c + 2.0) * 0.5 }
+}
+
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let c = std.num.clamp(t, 0.0, 1.0)
+    let inv = 1.0 - c
+    1.0 - inv * inv * inv
+}
+
+pub struct Spring {
+    pub x: f32,
+    pub v: f32,
+    pub target: f32,
+    pub omega: f32,
+    pub eps: f32,
+}
+
+pub fn Spring.jump(mut s: Spring, to: f32) {
+    s.x = to
+    s.v = 0.0
+    s.target = to
+}
+
+pub fn Spring.moving(s: Spring) -> bool {
+    s.x != s.target || s.v != 0.0
+}
+
+pub fn Spring.new(initial: f32, omega: f32) -> Spring {
+    Spring { x: initial, v: 0.0, target: initial, omega, eps: 0.25 }
+}
+
+pub fn Spring.retarget(mut s: Spring, to: f32) {
+    s.target = to
+}

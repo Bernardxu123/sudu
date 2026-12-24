@@ -1,0 +1,382 @@
+namespace viewo
+
+pub fn draw_about_and_modals(mut a: app.App) needs { ffi.Native } {
+    let pal = a.pal
+    let s = i18n.get(a.lang)
+    if a.about_open {
+        ffi.Native.fill_rect(a.win, 0.0, 0.0, a.win_w, a.win_h, theme.rgba(0, 0, 0, 0.18))
+        let cw: f32 = 560.0
+        let ch: f32 = 270.0
+        let cx = (a.win_w - cw) * 0.5
+        let cy = (a.win_h - ch) * 0.5
+        rro(a.win, cx, cy, cw, ch, 12.0, pal.bg_surface)
+        sro(a.win, cx, cy, cw, ch, 12.0, pal.border_strong, 1.0)
+        tto(a.win, "${s.app_name} · Sudu", cx + 24.0, cy + 18.0, cw - 48.0, 16.0, pal.text_primary, 0u32, 600u32, 0u32, 1u32)
+        let lines: Vec<str> = [s.about_text_1.clone(), s.about_text_2.clone(), s.about_text_3.clone(), s.about_text_4.clone(), s.about_text_5.clone(), s.about_text_6.clone()]
+        for i in 0..lines.len() {
+            tto(a.win, lines[i], cx + 24.0, cy + 58.0 + i.to_f32() * 30.0, cw - 48.0, 12.0, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+        }
+        tto(a.win, "Esc / Click to close", cx + 24.0, cy + ch - 34.0, cw - 48.0, 11.0, pal.text_muted, 0u32, 400u32, 2u32, 1u32)
+    }
+
+    if a.modal == app.MODAL_NONE { return }
+    ffi.Native.fill_rect(a.win, 0.0, 0.0, a.win_w, a.win_h, theme.rgba(0, 0, 0, 0.28))
+    let cw: f32 = 430.0
+    let ch: f32 = 175.0
+    let cx = (a.win_w - cw) * 0.5
+    let cy = (a.win_h - ch) * 0.5
+    rro(a.win, cx, cy, cw, ch, 12.0, pal.bg_surface)
+    sro(a.win, cx, cy, cw, ch, 12.0, pal.border_strong, 1.0)
+
+    let title: str = s.btn_ok.clone()
+    let body: str = "".clone()
+    if a.modal == app.MODAL_UNSAVED {
+        title = s.dlg_unsaved_title.clone()
+        body = s.dlg_unsaved_body.clone()
+    } else if a.modal == app.MODAL_EXTERNAL {
+        title = s.dlg_external_title.clone()
+        body = s.dlg_external_body.clone()
+    } else {
+        title = s.dlg_err_title.clone()
+        body = s.notice_fmt_err.clone()
+    }
+    tto(a.win, title, cx + 24.0, cy + 20.0, cw - 48.0, 15.5, pal.text_primary, 0u32, 600u32, 0u32, 0u32)
+    tto(a.win, body, cx + 24.0, cy + 56.0, cw - 48.0, 13.0, pal.text_secondary, 0u32, 400u32, 0u32, 0u32)
+
+    let by = cy + ch - 52.0
+    if a.modal == app.MODAL_UNSAVED {
+        let total_w: f32 = 100.0 + 10.0 + 92.0 + 10.0 + 80.0
+        let sx = cx + (cw - total_w) * 0.5
+        draw_modal_btn(mut a, s.btn_save, sx, by, 100.0, true, pal)
+        draw_modal_btn(mut a, s.btn_discard, sx + 110.0, by, 92.0, false, pal)
+        draw_modal_btn(mut a, s.btn_cancel, sx + 212.0, by, 80.0, false, pal)
+    } else if a.modal == app.MODAL_EXTERNAL {
+        let total_w: f32 = 150.0 + 12.0 + 170.0
+        let sx = cx + (cw - total_w) * 0.5
+        draw_modal_btn(mut a, s.btn_keep_mine, sx, by, 150.0, true, pal)
+        draw_modal_btn(mut a, s.btn_load_disk, sx + 162.0, by, 170.0, false, pal)
+    } else {
+        draw_modal_btn(mut a, s.btn_ok, cx + cw - 124.0, by, 100.0, true, pal)
+    }
+}
+
+pub fn draw_edit_toolbar(mut a: app.App) needs { ffi.Native } {
+    if !a.editing { return }
+    let pal = a.pal
+    let ty = a.win_h - app.STATUS_H - 34.0
+    let ox = action.content_origin_x(a)
+    ffi.Native.fill_rect(a.win, 0.0, ty, a.win_w, 34.0, pal.bg_sidebar)
+    ffi.Native.fill_rect(a.win, 0.0, ty, a.win_w, 1.0, pal.border_subtle)
+
+    let icon_ids = [8u32, 9u32, 10u32, 11u32, 0u32, 14u32, 15u32, 0u32, 13u32]
+    for i in 0..9u64 {
+        if i == 4u64 || i == 7u64 { continue }
+        let x = ox + i.to_f32() * 34.0 + 4.0
+        let hovered = a.mouse_x >= x && a.mouse_x <= x + 26.0 && a.mouse_y >= ty + 4.0 && a.mouse_y <= ty + 30.0
+        if hovered { rro(a.win, x, ty + 4.0, 26.0, 26.0, 6.0, pal.bg_hover) }
+        ffi.Native.draw_icon(a.win, icon_ids[i], x + 5.0, ty + 9.0, 16.0, pal.text_secondary, 1.0)
+    }
+
+    // Table operations when caret is in a table
+    let cb = a.editor.caret.block
+    if cb < a.doc.blocks.len() && a.doc.blocks[cb].kind == doc.KIND_TABLE {
+        let st = i18n.get(a.lang)
+        let b = a.doc.blocks[cb]
+        let cell_info = "R${cb}" // replaced with row/col below
+        let r_num: u32 = 1u32
+        let c_num: u32 = 1u32
+        if a.editor.caret.cell.to_u64() < b.cells.len() {
+            r_num = b.cells[a.editor.caret.cell.to_u64()].row + 1u32
+            c_num = b.cells[a.editor.caret.cell.to_u64()].col + 1u32
+        }
+        let rel_base = ox + 270.0
+        tto(a.win, "R${r_num}·C${c_num}", rel_base - 6.0, ty, 62.0, 11.0, pal.text_muted, 1u32, 400u32, 0u32, 1u32)
+        let labels: Vec<str> = [st.add_row.clone(), st.add_row_above.clone(), st.del_row.clone(), st.add_col.clone(), st.del_col.clone()]
+        let ws: Vec<f32> = [44.0, 52.0, 44.0, 44.0, 44.0]
+        let acc_x = rel_base + 48.0
+        for li in 0..5u64 {
+            let w = ws[li]
+            let hovered = a.mouse_x >= acc_x && a.mouse_x <= acc_x + w && a.mouse_y >= ty && a.mouse_y <= ty + 34.0
+            if hovered { rro(a.win, acc_x, ty + 4.0, w - 2.0, 26.0, 5.0, pal.bg_hover) }
+            tto(a.win, labels[li], acc_x, ty, w, 11.0, pal.text_secondary, 0u32, 400u32, 1u32, 1u32)
+            acc_x += w
+        }
+        // Alignment icons 26, 27, 28
+        for ai in 0..3u64 {
+            let bx = acc_x + ai.to_f32() * 32.0 + 4.0
+            ffi.Native.draw_icon(a.win, (26u64 + ai).to_u32(), bx, ty + 9.0, 16.0, pal.text_secondary, 1.0)
+        }
+    }
+}
+
+pub fn draw_find_bar(mut a: app.App) needs { ffi.Native } {
+    if !a.find_open { return }
+    let pal = a.pal
+    let s = i18n.get(a.lang)
+    let w: f32 = if a.replace_open { 404.0 } else { 366.0 }
+    let h: f32 = if a.replace_open { 84.0 } else { 46.0 }
+    let bx = a.win_w - w - 18.0
+    // Gentle entrance (140ms ease-out, dy -4 -> 0) respecting reduced motion
+    let sys_anim = ffi.Native.query_anim_pref() != 0u64
+    let off_y: f32 = 0.0
+    if sys_anim && a.find_enter_ns > 0u64 {
+        let t = ((app.now_ns() - a.find_enter_ns).to_f32() / 140_000_000.0).min(1.0)
+        off_y = -4.0 * (1.0 - motion.ease_out_cubic(t))
+    }
+    let by = app.HEADER_H + 8.0 + off_y
+    rro(a.win, bx, by, w, h, 10.0, pal.bg_surface)
+    sro(a.win, bx, by, w, h, 10.0, pal.border_strong, 1.0)
+
+    // Find input box (left)
+    let in_w = w - 188.0
+    let focused_find = a.find_focus == 0u64
+    sro(a.win, bx + 8.0, by + 7.0, in_w, 32.0, 6.0, if focused_find { pal.accent } else { pal.border_subtle }, 1.0)
+    if a.find_input.is_empty() {
+        tto(a.win, s.search_ph, bx + 16.0, by + 7.0, in_w - 16.0, 12.5, pal.text_muted, 0u32, 400u32, 0u32, 1u32)
+    } else {
+        tto(a.win, a.find_input, bx + 16.0, by + 7.0, in_w - 20.0, 12.5, pal.text_primary, 0u32, 400u32, 0u32, 1u32)
+    }
+    // Draw a caret in find input when focused (approximate end position via measurement)
+    if focused_find {
+        let tw = layout.measure_text_w(a.win, a.find_input, 12.5, 0u32, 400u32)
+        rro(a.win, bx + 17.0 + std.num.min(tw, in_w - 24.0), by + 13.0, 1.5, 20.0, 0.8, pal.accent)
+    }
+
+    // Count badge n / m (tabular mono)
+    let label_n = "${if a.current_match >= 0i64 { (a.current_match + 1i64).to_u64() } else { 0u64 }} / ${a.matches.len()}"
+    let has_m = a.matches.len() > 0u64
+    rro(a.win, bx + w - 176.0, by + 10.0, 50.0, 26.0, 6.0, if has_m { pal.badge_bg } else { pal.bg_code })
+    tto(a.win, label_n, bx + w - 176.0, by + 10.0, 50.0, 11.0, if has_m { pal.badge_text } else { pal.text_muted }, 1u32, 400u32, 1u32, 1u32)
+
+    // Prev / next / close icons: chevron_up (19), chevron_down (20), close (18)
+    let prev_x = bx + w - 118.0
+    let next_x = bx + w - 82.0
+    let cls_x = bx + w - 38.0
+    ffi.Native.draw_icon(a.win, 19u32, prev_x + 6.0, by + 12.0, 18.0, pal.text_secondary, 1.0)
+    ffi.Native.draw_icon(a.win, 20u32, next_x + 6.0, by + 12.0, 18.0, pal.text_secondary, 1.0)
+    ffi.Native.draw_icon(a.win, 18u32, cls_x + 7.0, by + 12.0, 16.0, pal.text_secondary, 1.0)
+
+    // Replace toggle small icon at left of count? Place between input and count: w - 218? Keep clean: replace icon 25 at far-left top? Let's put replace row toggle icon at w-220 only if space allows.
+    if a.replace_open {
+        sro(a.win, bx + 8.0, by + 45.0, in_w, 32.0, 6.0, if a.find_focus == 1u64 { pal.accent } else { pal.border_subtle }, 1.0)
+        if a.replace_input.is_empty() {
+            tto(a.win, s.replace_ph, bx + 16.0, by + 45.0, in_w - 16.0, 12.5, pal.text_muted, 0u32, 400u32, 0u32, 1u32)
+        } else {
+            tto(a.win, a.replace_input, bx + 16.0, by + 45.0, in_w - 20.0, 12.5, pal.text_primary, 0u32, 400u32, 0u32, 1u32)
+        }
+        // Replace & All buttons on right of row 2 (fit within 190px on right side? Input takes in_w = w-188, remaining 188 for 2 buttons is 90+90)
+        rro(a.win, bx + w - 178.0, by + 47.0, 82.0, 28.0, 6.0, pal.bg_code)
+        tto(a.win, s.replace_btn, bx + w - 178.0, by + 47.0, 82.0, 11.5, pal.text_secondary, 0u32, 400u32, 1u32, 1u32)
+        rro(a.win, bx + w - 90.0, by + 47.0, 80.0, 28.0, 6.0, pal.bg_active)
+        tto(a.win, s.replace_all, bx + w - 90.0, by + 47.0, 80.0, 11.5, pal.accent, 0u32, 500u32, 1u32, 1u32)
+    } else {
+        // Small "Aa" case indicator chip in header-right? Draw subtle Aa text button between input and count if width allows
+        let aax = bx + w - 206.0
+        tto(a.win, "Aa", aax, by + 7.0, 26.0, 11.5, if a.match_case { pal.accent } else { pal.text_muted }, 1u32, 600u32, 1u32, 1u32)
+    }
+}
+
+pub fn draw_frame(mut a: app.App) needs { ffi.Native } {
+    let now = app.now_ns()
+    if a.theme_anim_dur > 0u64 && now - a.theme_anim_start < a.theme_anim_dur {
+        let t = motion.ease_out_cubic((now - a.theme_anim_start).to_f32() / a.theme_anim_dur.to_f32())
+        a.pal = theme.mix_pal(a.theme_from_pal, a.theme_to_pal, t)
+    } else {
+        a.pal = theme.get(a.theme_idx).pal
+        a.theme_anim_dur = 0u64
+    }
+
+    view.apply_palette_to_layouts(mut a)
+    ffi.Native.begin_frame(a.win)
+    ffi.Native.clear(a.win, a.pal.bg_canvas)
+    view.draw_body(mut a)
+    draw_edit_toolbar(mut a)
+    draw_status_bar(mut a)
+    view.draw_header(mut a)
+    view.draw_sidebar(mut a)
+    draw_find_bar(mut a)
+    draw_settings_popover(mut a)
+    draw_quick_overlay(mut a)
+    draw_about_and_modals(mut a)
+    ffi.Native.end_frame(a.win)
+}
+
+pub fn draw_frame_with_capture(mut a: app.App, path: str) needs { ffi.Native } {
+    let _bc = ffi.Native.begin_capture(a.win, path)
+    a.pal = theme.get(a.theme_idx).pal
+    view.apply_palette_to_layouts(mut a)
+    ffi.Native.begin_frame(a.win)
+    ffi.Native.clear(a.win, a.pal.bg_canvas)
+    view.draw_body(mut a)
+    draw_edit_toolbar(mut a)
+    draw_status_bar(mut a)
+    view.draw_header(mut a)
+    view.draw_sidebar(mut a)
+    draw_find_bar(mut a)
+    draw_settings_popover(mut a)
+    draw_quick_overlay(mut a)
+    draw_about_and_modals(mut a)
+    ffi.Native.end_frame(a.win)
+    let _fl = ffi.Native.end_capture(a.win)
+}
+
+fn draw_modal_btn(mut a: app.App, label: str, x: f32, y: f32, w: f32, primary: bool, pal: theme.Palette) needs { ffi.Native } {
+    rro(a.win, x, y, w, 32.0, 6.0, if primary { pal.accent } else { pal.bg_code })
+    let col = if primary { theme.rgb(0xFF, 0xFF, 0xFF) } else { pal.text_primary }
+    tto(a.win, label, x, y, w, 12.0, col, 0u32, 500u32, 1u32, 1u32)
+}
+
+pub fn draw_quick_overlay(mut a: app.App) needs { ffi.Native } {
+    if !a.quick_open { return }
+    let pal = a.pal
+    let w: f32 = 540.0
+    let h: f32 = std.num.min(420.0, 74.0 + (std.num.max(a.quick_items.len(), 1u64).to_f32() * 34.0).min(330.0))
+    let x = (a.win_w - w) * 0.5
+    let y = app.HEADER_H + 44.0
+    rro(a.win, x, y, w, h, 12.0, pal.bg_surface)
+    sro(a.win, x, y, w, h, 12.0, pal.border_strong, 1.0)
+
+    // Search box
+    sro(a.win, x + 12.0, y + 12.0, w - 24.0, 34.0, 8.0, pal.border_subtle, 1.0)
+    view.icon(a.win, 4u32, x + 20.0, y + 20.0, 18.0, pal.text_muted)
+    let q_txt = if a.quick_input.is_empty() { i18n.get(a.lang).search_ph.clone() } else { a.quick_input.clone() }
+    let q_col = if a.quick_input.is_empty() { pal.text_muted } else { pal.text_primary }
+    tto(a.win, q_txt, x + 44.0, y + 12.0, w - 90.0, 13.0, q_col, 0u32, 400u32, 0u32, 1u32)
+
+    if a.quick_items.len() == 0u64 {
+        tto(a.win, i18n.get(a.lang).no_headings, x + 18.0, y + 60.0, w - 36.0, 12.0, pal.text_muted, 0u32, 400u32, 0u32, 0u32)
+        return
+    }
+    let max_show = std.num.min(a.quick_items.len(), 10u64)
+    for i in 0..max_show {
+        let iy = y + 52.0 + i.to_f32() * 34.0
+        if iy + 32.0 > y + h { break }
+        let act = a.quick_sel == i
+        if act { rro(a.win, x + 8.0, iy, w - 16.0, 32.0, 6.0, pal.bg_active) }
+        let p = a.quick_items[i]
+        let fname = doc.path_file_name(p)
+        tto(a.win, fname, x + 18.0, iy, w - 260.0, 12.5, if act { pal.text_primary } else { pal.text_secondary }, 0u32, 500u32, 0u32, 1u32)
+        tto(a.win, p, x + 160.0, iy, w - 180.0, 11.0, pal.text_muted, 0u32, 400u32, 2u32, 1u32)
+    }
+}
+
+pub fn draw_settings_popover(mut a: app.App) needs { ffi.Native } {
+    if !a.settings_open { return }
+    let pal = a.pal
+    let s = i18n.get(a.lang)
+    let panel_w: f32 = 280.0
+    let panel_h: f32 = 422.0
+    let px = a.win_w - panel_w - 12.0
+    let sys_anim = ffi.Native.query_anim_pref() != 0u64
+    let off_y: f32 = 0.0
+    if sys_anim && a.settings_enter_ns > 0u64 {
+        let t = ((app.now_ns() - a.settings_enter_ns).to_f32() / 140_000_000.0).min(1.0)
+        off_y = -4.0 * (1.0 - motion.ease_out_cubic(t))
+    }
+    let py = app.HEADER_H + 6.0 + off_y
+
+    rro(a.win, px, py, panel_w, panel_h, 12.0, pal.bg_surface)
+    sro(a.win, px, py, panel_w, panel_h, 12.0, pal.border_strong, 1.0)
+
+    tto(a.win, s.theme, px + 16.0, py + 14.0, 100.0, 12.0, pal.text_secondary, 0u32, 500u32, 0u32, 0u32)
+    // 5 theme swatches (order [0,1,3,2,4])
+    for i in 0..5u64 {
+        let tid = theme.ui_order(i)
+        let tp = theme.get(tid).pal
+        let sx = px + 16.0 + i.to_f32() * 50.0
+        rro(a.win, sx, py + 48.0, 44.0, 34.0, 8.0, tp.swatch)
+        sro(a.win, sx, py + 48.0, 44.0, 34.0, 8.0, if a.theme_idx == tid { pal.accent } else { pal.border_subtle }, if a.theme_idx == tid { 2.0 } else { 1.0 })
+        // Inner accent dot for swatch identity
+        ffi.Native.draw_circle(a.win, sx + 22.0, py + 65.0, 4.5, tp.accent)
+    }
+
+    // Font size row
+    tto(a.win, s.font_size, px + 16.0, py + 130.0, 110.0, 12.5, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+    tto(a.win, "${(a.font_scale * 100.0).to_u32()}%", px + panel_w - 178.0, py + 130.0, 54.0, 12.0, pal.text_primary, 1u32, 400u32, 2u32, 1u32)
+    rro(a.win, px + panel_w - 112.0, py + 130.0, 32.0, 32.0, 6.0, pal.bg_code)
+    tto(a.win, "−", px + panel_w - 112.0, py + 130.0, 32.0, 14.0, pal.text_primary, 1u32, 400u32, 1u32, 1u32)
+    rro(a.win, px + panel_w - 44.0, py + 130.0, 32.0, 32.0, 6.0, pal.bg_code)
+    tto(a.win, "+", px + panel_w - 44.0, py + 130.0, 32.0, 14.0, pal.text_primary, 1u32, 400u32, 1u32, 1u32)
+
+    // Width row
+    tto(a.win, s.width_label, px + 16.0, py + 174.0, 60.0, 12.5, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+    let w_labels = [s.width_narrow, s.width_medium, s.width_wide]
+    for i in 0..3u64 {
+        let wx = px + panel_w - 182.0 + i.to_f32() * 54.0
+        let act = a.width_mode == i
+        rro(a.win, wx, py + 174.0, 52.0, 32.0, 6.0, if act { pal.bg_active } else { pal.bg_code })
+        tto(a.win, w_labels[i], wx, py + 174.0, 52.0, 11.5, if act { pal.accent } else { pal.text_secondary }, 0u32, 400u32, 1u32, 1u32)
+    }
+
+    // Toggle rows (with iOS-like minimal pill switch on right)
+    toggle_row(a.win, px + 16.0, py + 218.0, panel_w - 32.0, s.line_numbers, a.show_line_numbers, pal)
+    toggle_row(a.win, px + 16.0, py + 252.0, panel_w - 32.0, s.auto_save, a.session.auto_save, pal)
+    toggle_row(a.win, px + 16.0, py + 286.0, panel_w - 32.0, s.offline_mode, a.offline, pal)
+
+    // Language selector row
+    let lang_txt = if a.lang == 0u64 { "中文 (点击切 English)" } else { "English (Click for 中文)" }
+    tto(a.win, lang_txt, px + 16.0, py + 320.0, panel_w - 32.0, 12.0, pal.accent, 0u32, 500u32, 0u32, 1u32)
+    // Clear cache row
+    tto(a.win, s.clear_img_cache, px + 16.0, py + 354.0, panel_w - 32.0, 12.0, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+
+    // Hint row at bottom
+    tto(a.win, "${s.open_file}  Ctrl+O", px + 16.0, py + 388.0, panel_w - 32.0, 11.0, pal.text_muted, 0u32, 400u32, 0u32, 1u32)
+}
+
+pub fn draw_status_bar(mut a: app.App) needs { ffi.Native } {
+    let pal = a.pal
+    let sy = a.win_h - app.STATUS_H
+    ffi.Native.fill_rect(a.win, 0.0, sy, a.win_w, app.STATUS_H, pal.bg_sidebar)
+    ffi.Native.fill_rect(a.win, 0.0, sy, a.win_w, 1.0, pal.border_subtle)
+    let s = i18n.get(a.lang)
+
+    // Left: format badge + scroll percentage or editing position
+    let fmt_txt = if a.doc.format == doc.FMT_TXT { s.status_fmt_plain } else if a.doc.format == doc.FMT_YAML { s.status_fmt_yaml } else { s.status_fmt_md }
+    tto(a.win, fmt_txt, 12.0, sy, 70.0, 11.0, pal.accent, 1u32, 600u32, 0u32, 1u32)
+
+    let pos_txt: str = if a.editing {
+        "${s.editing_prefix}${a.editor.caret.block + 1u64}${if a.lang == 0u64 { "/" } else { "/" }}${a.doc.blocks.len()}"
+    } else {
+        let total_h = doc.total_height(a.doc, layout.BLOCK_GAP)
+        let vh = action.body_view_h(a)
+        let max_s = std.num.max(total_h - vh, 1.0)
+        let pct = (std.num.clamp(a.viewport_y / max_s, 0.0, 1.0) * 100.0).to_u32()
+        "${pct}%"
+    }
+    tto(a.win, pos_txt, 74.0, sy, 170.0, 11.0, pal.text_secondary, 1u32, 400u32, 0u32, 1u32)
+
+    // Middle: notice (auto fades after 4 seconds)
+    let age = app.now_ns() - a.notice_at_ns
+    if !a.notice.is_empty() && age < 4_000_000_000u64 {
+        let alpha: f32 = if age > 3_400_000_000u64 { (4_000_000_000u64 - age).to_f32() / 600_000_000.0 } else { 1.0 }
+        let col = theme.mix_rgba(pal.bg_sidebar, pal.text_secondary, alpha)
+        tto(a.win, a.notice, 250.0, sy, std.num.max(a.win_w * 0.42, 100.0), 11.0, col, 0u32, 400u32, 0u32, 1u32)
+    }
+
+    // Right: words + lines
+    let right_str = if a.lang == 0u64 {
+        "${a.doc.words} 字 · ${a.doc.lines} 行"
+    } else {
+        "${a.doc.words} words · ${a.doc.lines} lines"
+    }
+    tto(a.win, right_str, a.win_w - 230.0, sy, 218.0, 11.0, pal.text_muted, 0u32, 400u32, 2u32, 1u32)
+}
+
+fn rro(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) needs { ffi.Native } {
+    if w > 0.0 && h > 0.0 { ffi.Native.fill_round_rect(win, x, y, w, h, r, col) }
+}
+
+fn sro(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32, t: f32) needs { ffi.Native } {
+    if w > 0.0 && h > 0.0 { ffi.Native.stroke_round_rect(win, x, y, w, h, r, col, t) }
+}
+
+fn toggle_row(win: u64, x: f32, y: f32, w: f32, label: str, on: bool, pal: theme.Palette) needs { ffi.Native } {
+    tto(win, label, x, y, w - 50.0, 12.5, pal.text_primary, 0u32, 400u32, 0u32, 1u32)
+    rro(win, x + w - 38.0, y + 7.0, 36.0, 20.0, 10.0, if on { pal.accent } else { pal.bg_hover })
+    let knob_x = if on { x + w - 17.0 } else { x + w - 29.0 }
+    ffi.Native.draw_circle(win, knob_x, y + 17.0, 7.0, theme.rgb(0xFF, 0xFF, 0xFF))
+}
+
+fn tto(win: u64, s: str, x: f32, y: f32, w: f32, size: f32, col: u32, fk: u32, weight: u32, align: u32, vc: u32) needs { ffi.Native } {
+    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, fk, weight, align, vc) }
+}

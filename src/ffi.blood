@@ -1,0 +1,154 @@
+namespace ffi
+
+@repr(C) pub struct Event {
+    pub kind: u32,
+    pub button: u32,
+    pub mods: u32,
+    pub a: u32,
+    pub x: i32,
+    pub y: i32,
+    pub wheel: i32,
+    pub extra: i32,
+}
+
+@repr(C) pub struct TextSpan {
+    pub start: u32,
+    pub end: u32,
+    pub flags: u32,
+    pub align: u32,
+    pub color: u32,
+    pub mono_font: u32,
+}
+
+pub extern service Native {
+    fn open_window(w: f64, h: f64, x: f64, y: f64, maximized: u64, dark: u32, lang: u32) -> u64 = "sudu_open_window"
+    fn poll_event(win: u64, mut e: Event, wait_ms: u32) -> u32 = "sudu_poll_event"
+    fn event_text_copy(win: u64, idx: u32, mut out: [u8]) -> u64 = "sudu_event_text_copy"
+    fn events_clear_strings(win: u64) = "sudu_events_clear_strings"
+    fn wake(win: u64) = "sudu_wake"
+    fn begin_frame(win: u64) = "sudu_begin_frame"
+    fn end_frame(win: u64) = "sudu_end_frame"
+    fn clear(win: u64, rgba: u32) = "sudu_clear"
+    fn close_window(win: u64) = "sudu_close_window"
+    fn set_title(win: u64, s: [u8]) = "sudu_set_title"
+    fn set_dark_mode(win: u64, dark: u32) = "sudu_set_dark_mode"
+    fn is_maximized(win: u64) -> u64 = "sudu_is_maximized"
+    fn minimize(win: u64) = "sudu_minimize"
+    fn toggle_maximize(win: u64) = "sudu_toggle_maximize"
+    fn start_drag_move(win: u64) = "sudu_start_drag_move"
+    fn set_cursor(win: u64, kind: u32) = "sudu_set_cursor"
+    fn dpi_scale(win: u64) -> f32 = "sudu_dpi_scale"
+    fn query_anim_pref() -> u64 = "sudu_query_anim_pref"
+    fn system_dark_mode() -> u64 = "sudu_system_dark_mode"
+
+    fn fill_rect(win: u64, x: f32, y: f32, w: f32, h: f32, rgba: u32) = "sudu_fill_rect"
+    fn stroke_rect(win: u64, x: f32, y: f32, w: f32, h: f32, rgba: u32, t: f32) = "sudu_stroke_rect"
+    fn fill_round_rect(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, rgba: u32) = "sudu_fill_round_rect"
+    fn stroke_round_rect(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, rgba: u32, t: f32) = "sudu_stroke_round_rect"
+    fn draw_line(win: u64, x1: f32, y1: f32, x2: f32, y2: f32, rgba: u32, t: f32) = "sudu_draw_line"
+    fn draw_circle(win: u64, cx: f32, cy: f32, r: f32, rgba: u32) = "sudu_draw_circle"
+    fn push_clip(win: u64, x: f32, y: f32, w: f32, h: f32) = "sudu_push_clip"
+    fn pop_clip(win: u64) = "sudu_pop_clip"
+    fn draw_icon(win: u64, id: u32, x: f32, y: f32, size: f32, rgba: u32, alpha: f32) = "sudu_draw_icon"
+    fn draw_text(win: u64, s: [u8], x: f32, y: f32, max_w: f32, size: f32, rgba: u32, font_kind: u32, weight: u32, align: u32, vcenter: u32) -> u32 = "sudu_draw_text"
+    fn measure_text(win: u64, s: [u8], max_w: f32, size: f32, font_kind: u32, weight: u32, mut out_h: [f32]) -> u32 = "sudu_measure_text"
+
+    fn rich_create(text: [u8], spans: [TextSpan], max_w: f32, size: f32, line_h: f32, color: u32, font_kind: u32, mono_id: u64, lang: u32) -> u64 = "sudu_rich_create"
+    fn rich_release(h: u64) = "sudu_rich_release"
+    fn rich_height(h: u64) -> f32 = "sudu_rich_height"
+    fn rich_width(h: u64) -> f32 = "sudu_rich_width"
+    fn rich_u16_to_u8(h: u64, u16pos: u32) -> u64 = "sudu_rich_u16_to_u8"
+    fn rich_u8_to_u16(h: u64, u8pos: u64) -> u32 = "sudu_rich_u8_to_u16"
+    fn rich_hit_test(h: u64, x: f32, y: f32, mut out_rect: [f32]) -> u64 = "sudu_rich_hit_test5"
+    fn rich_caret_rect(h: u64, u8pos: u64, trailing: u32, mut out_rect: [f32]) -> u64 = "sudu_rich_caret_rect"
+    fn rich_range_rects(h: u64, s0: u64, s1: u64, mut out: [RectF]) -> u32 = "sudu_rich_range_rects"
+    fn rich_line_count(h: u64) -> u32 = "sudu_rich_line_count"
+    fn rich_line_info(h: u64, line: u32, mut out_rect: [f32], mut out_se: [u64]) -> u64 = "sudu_rich_line_info"
+    fn draw_rich(win: u64, layout: u64, x: f32, y: f32, alpha: f32) = "sudu_draw_rich"
+    fn draw_rich_bg_range(win: u64, layout: u64, x: f32, y: f32, s0: u64, s1: u64, rgba: u32, radius: f32) = "sudu_draw_rich_bg_range"
+    fn rich_set_link_color(h: u64, rgba: u32) = "sudu_rich_set_link_color"
+    fn rich_set_default_color(h: u64, rgba: u32) = "sudu_rich_set_default_color"
+    fn rich_set_palette(h: u64, def_c: u32, link_c: u32, code_fg: u32, muted_c: u32, str_c: u32, num_c: u32) = "sudu_rich_set_palette"
+
+    fn enum_fonts(cands: [u8]) -> u64 = "sudu_enum_fonts"
+    fn get_font_name(idx: u64, mut out: [u8]) -> u64 = "sudu_get_font_name"
+    fn is_mono_font(idx: u64) -> u32 = "sudu_is_mono_font"
+    fn load_font_file(path: [u8]) -> u32 = "sudu_load_font_file"
+    fn set_preferred_fonts(body: [u8], mono: [u8]) = "sudu_set_preferred_fonts"
+
+    fn probe_image_dims(path: [u8], mut out_wh: [u32]) -> u32 = "sudu_probe_image_dims"
+    fn image_request(win: u64, task_id: u64, src: [u8], base_dir: [u8], target_w: u32) -> u64 = "sudu_image_request"
+    fn take_decoded_image(win: u64, task_id: u64, mut out_dims: [f32]) -> u64 = "sudu_take_decoded_image"
+    fn draw_image(win: u64, img: u64, x: f32, y: f32, w: f32, h: f32, alpha: f32) = "sudu_draw_image"
+    fn free_image(img: u64) = "sudu_free_image"
+
+    fn read_file(path: [u8], mut out: [u8]) -> u64 = "sudu_read_file"
+    fn write_file_atomic(path: [u8], data: [u8]) -> u32 = "sudu_write_file_atomic"
+    fn get_file_mtime(path: [u8]) -> u64 = "sudu_get_file_mtime"
+    fn open_dialog(win: u64, mut out: [u8]) -> u32 = "sudu_open_dialog"
+    fn open_folder_dialog(win: u64, mut out: [u8]) -> u32 = "sudu_open_folder_dialog"
+    fn save_dialog(win: u64, def_name: [u8], mut out: [u8]) -> u32 = "sudu_save_dialog"
+    fn clipboard_set(win: u64, s: [u8]) -> u32 = "sudu_clipboard_set"
+    fn clipboard_get(win: u64, mut out: [u8]) -> u32 = "sudu_clipboard_get"
+    fn shell_open(win: u64, s: [u8]) -> u32 = "sudu_shell_open"
+    fn reveal_in_explorer(path: [u8]) -> u32 = "sudu_reveal_in_explorer"
+    fn scan_folder_md(root: [u8], mut out: [u8]) -> u64 = "sudu_scan_folder_md"
+    fn ime_set_cursor(win: u64, x: f32, y: f32, h: f32) = "sudu_ime_set_cursor"
+    fn ime_is_composing(win: u64) -> u64 = "sudu_ime_is_composing"
+    fn get_system_locale_lang() -> u64 = "sudu_get_system_locale_lang"
+    fn now_ns() -> u64 = "sudu_now_ns"
+    fn file_size_bytes(path: [u8]) -> u64 = "sudu_file_size_bytes"
+    fn capture_png(win: u64, path: [u8]) -> u32 = "sudu_capture_window_png"
+    fn capture_flush(win: u64) -> u32 = "sudu_capture_flush"
+    fn begin_capture(win: u64, path: [u8]) -> u32 = "sudu_capture_window_png"
+    fn end_capture(win: u64) -> u32 = "sudu_capture_flush"
+    fn clear_img_cache() -> u64 = "sudu_clear_img_cache"
+
+    fn md_parse(src: [u8], html_tables: u64) -> u64 = "sudu_md_parse"
+    fn md_get_info(h: u64, mut info: ParseOut) -> u32 = "sudu_md_get_info"
+    fn md_copy(h: u64, field: u64, mut out: [u8]) -> u64 = "sudu_md_copy"
+    fn md_free(h: u64) = "sudu_md_free"
+}
+
+@repr(C) pub struct ParseOut {
+    pub block_count: u64,
+    pub span_count: u64,
+    pub cell_count: u64,
+    pub text_bytes: u64,
+    pub link_bytes: u64,
+    pub words: u64,
+    pub lines: u64,
+    pub fm_start: u64,
+    pub fm_end: u64,
+}
+
+@repr(C) pub struct ParseSpan {
+    pub start: u32,
+    pub end: u32,
+    pub flags: u32,
+    pub dest_off: u32,
+    pub dest_len: u32,
+    pub reserved: u32,
+}
+
+@repr(C) pub struct RectF {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+@repr(C) pub struct TableCell {
+    pub row: u32,
+    pub col: u32,
+    pub colspan: u32,
+    pub rowspan: u32,
+    pub header: u32,
+    pub align: u32,
+    pub text_start: u32,
+    pub text_len: u32,
+    pub span_start: u32,
+    pub span_count: u32,
+    pub src_start: u32,
+    pub src_end: u32,
+}

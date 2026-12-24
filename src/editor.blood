@@ -1,0 +1,1132 @@
+namespace editor
+
+pub struct EditRecord {
+    pub before: Vec<doc.Block>,
+    pub after: Vec<doc.Block>,
+    pub start: u64,
+    pub before_count: u64,
+    pub after_count: u64,
+    pub old_caret: Pos,
+    pub old_anchor: Pos,
+    pub new_caret: Pos,
+    pub new_anchor: Pos,
+}
+
+pub fn Editor.new() -> Editor {
+    Editor {
+        caret: Pos { block: 0u64, cell: 0u32, offset: 0u32 },
+        anchor: Pos { block: 0u64, cell: 0u32, offset: u32.MAX },
+        dirty: false, undo: [], redo: [],
+    }
+}
+
+@derive(Copy) pub struct Pos {
+    pub block: u64,
+    pub cell: u32,
+    pub offset: u32,
+}
+
+@derive(Copy) pub struct RangeSel {
+    pub a: Pos,
+    pub b: Pos,
+}
+
+pub fn apply_checkbox_edit(ed_in: Editor, d_in: doc.Doc, block_idx: u64) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    if block_idx >= d.blocks.len() { return (d, ed) }
+    let b0 = d.blocks[block_idx].clone()
+    if !b0.is_task { return (d, ed) }
+    let nb = b0.clone()
+    nb.checked = !nb.checked
+    nb.edited = true
+    nb.content_rev += 1u64
+    d.blocks[block_idx] = nb.clone()
+    d.rev += 1u64
+    record_single_block(mut ed, move b0, move nb, block_idx, ed.caret, ed.anchor, ed.caret, ed.anchor)
+    (d, ed)
+}
+
+fn apply_undo_record(d_in: doc.Doc, rec: EditRecord, restoring_after: bool) -> (doc.Doc, Pos, Pos) {
+    let d = d_in.clone()
+    let target_start = rec.start
+    let remove_cnt = if restoring_after { rec.before_count } else { rec.after_count }
+    let src = if restoring_after { rec.after } else { rec.before }
+    let cloned: Vec<doc.Block> = []
+    for i in 0..src.len() { cloned.push(src[i].clone()) }
+    replace_block_range(mut d, target_start, remove_cnt, cloned)
+    let c = if restoring_after { rec.new_caret } else { rec.old_caret }
+    let a = if restoring_after { rec.new_anchor } else { rec.old_anchor }
+    (d, c, a)
+}
+
+pub fn backspace(ed_in: Editor, d_in: doc.Doc) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    ed.caret = clamp_pos(d, ed.caret)
+    if has_selection(ed) { return insert_text(ed, d, "") }
+    let pos = ed.caret
+    if pos.block == 0u64 && pos.offset == 0u32 { return (d, ed) }
+    let b = d.blocks[pos.block].clone()
+    if pos.offset > 0u32 {
+        let txt = unit_plain(d, pos)
+        let prev = prev_cluster(txt, pos.offset.to_u64())
+        let del_len = pos.offset.to_u64() - prev
+        let nb = mutate_unit(b, pos.cell, prev, del_len, "")
+        let nc = Pos { block: pos.block, cell: pos.cell, offset: prev.to_u32() }
+        if nb.kind != doc.KIND_TABLE {
+            let old_w = doc.count_words(unit_plain_of(b, pos.cell))
+            let new_w = doc.count_words(nb.plain)
+            if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
+        }
+        d.blocks[pos.block] = nb.clone()
+        d.rev += 1u64
+        record_single_block(mut ed, move b, move nb, pos.block, pos, clear_anchor(pos), nc, clear_anchor(nc))
+        ed.caret = nc; ed.anchor = clear_anchor(nc)
+        return (d, ed)
+    }
+    if pos.block > 0u64 {
+        let prev_idx = pos.block - 1u64
+        let prev_b = d.blocks[prev_idx].clone()
+        if b.kind == doc.KIND_RULE || b.kind == doc.KIND_IMG { return (d, ed) }
+        if prev_b.kind == doc.KIND_RULE || prev_b.kind == doc.KIND_IMG {
+            let before_v = slice_blocks(d, prev_idx, 2u64)
+            d.blocks.try_remove(prev_idx)
+            rebuild_meta_after_structural(mut d)
+            let after_v = slice_blocks(d, prev_idx, 1u64)
+            let nc = Pos { block: prev_idx, cell: 0u32, offset: 0u32 }
+            record_multi_block(mut ed, before_v, after_v, prev_idx, pos, clear_anchor(pos), nc, clear_anchor(nc))
+            ed.caret = nc; ed.anchor = clear_anchor(nc)
+            return (d, ed)
+        }
+        if prev_b.kind == doc.KIND_TABLE {
+            let last_cell = prev_b.cells.len().saturating_sub(1u64).to_u32()
+            let txt = prev_b.cells[last_cell.to_u64()].plain
+            let nc = Pos { block: prev_idx, cell: last_cell, offset: txt.len().to_u32() }
+            ed.caret = nc; ed.anchor = clear_anchor(nc)
+            return (d, ed)
+        }
+        let prev_len = prev_b.plain.len()
+        let sep = if prev_b.kind == doc.KIND_CODE || b.kind == doc.KIND_CODE { "\n" } else { "" }
+        let mb = mutate_unit(prev_b, 0u32, prev_len, 0u64, "${sep}${b.plain}")
+        let before_v = slice_blocks(d, prev_idx, 2u64)
+        replace_block_range(mut d, prev_idx, 2u64, [move mb])
+        rebuild_meta_after_structural(mut d)
+        let after_v = slice_blocks(d, prev_idx, 1u64)
+        let nc = Pos { block: prev_idx, cell: 0u32, offset: prev_len.to_u32() }
+        record_multi_block(mut ed, before_v, after_v, prev_idx, pos, clear_anchor(pos), nc, clear_anchor(nc))
+        ed.caret = nc; ed.anchor = clear_anchor(nc)
+    }
+    (d, ed)
+}
+
+pub fn clamp_pos(d: doc.Doc, pos_in: Pos) -> Pos {
+    let p = pos_in
+    if d.blocks.len() == 0 { return Pos { block: 0u64, cell: 0u32, offset: 0u32 } }
+    p.block = std.num.min(p.block, d.blocks.len() - 1)
+    let b = d.blocks[p.block]
+    if b.kind == doc.KIND_TABLE {
+        if b.cells.len() == 0 { return Pos { block: p.block, cell: 0u32, offset: 0u32 } }
+        p.cell = std.num.min(p.cell, b.cells.len().to_u32() - 1u32)
+        let txt = b.cells[p.cell.to_u64()].plain
+        p.offset = snap_boundary(txt, p.offset.to_u64()).to_u32()
+        return p
+    }
+    p.cell = 0u32
+    if b.kind == doc.KIND_RULE || b.kind == doc.KIND_IMG {
+        p.offset = 0u32
+        return p
+    }
+    p.offset = snap_boundary(b.plain, p.offset.to_u64()).to_u32()
+    p
+}
+
+pub fn clear_anchor(p: Pos) -> Pos {
+    Pos { block: p.block, cell: p.cell, offset: u32.MAX }
+}
+
+fn concat_plain(runs: [doc.Run]) -> str {
+    let s: str = ""
+    for i in 0..runs.len() { s.push(runs[i].text) }
+    s
+}
+
+fn decode_cp(b: [u8], at: u64) -> (u32, u64) {
+    let c = b[at]
+    if c < 128u8 { return (c.to_u32(), 1u64) }
+    if (c & 0xE0u8) == 0xC0u8 && at + 1u64 < b.len() {
+        return ((((c & 31u8).to_u32() << 6u32) | (b[at + 1u64] & 63u8).to_u32()), 2u64)
+    }
+    if (c & 0xF0u8) == 0xE0u8 && at + 2u64 < b.len() {
+        return ((((c & 15u8).to_u32() << 12u32) | ((b[at + 1u64] & 63u8).to_u32() << 6u32) | (b[at + 2u64] & 63u8).to_u32()), 3u64)
+    }
+    if (c & 0xF8u8) == 0xF0u8 && at + 3u64 < b.len() {
+        return ((((c & 7u8).to_u32() << 18u32) | ((b[at + 1u64] & 63u8).to_u32() << 12u32) | ((b[at + 2u64] & 63u8).to_u32() << 6u32) | (b[at + 3u64] & 63u8).to_u32()), 4u64)
+    }
+    (c.to_u32(), 1u64)
+}
+
+pub fn delete_forward(ed_in: Editor, d_in: doc.Doc) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    ed.caret = clamp_pos(d, ed.caret)
+    if has_selection(ed) { return insert_text(ed, d, "") }
+    let pos = ed.caret
+    let b = d.blocks[pos.block].clone()
+    let txt = unit_plain(d, pos)
+    if pos.offset.to_u64() < txt.len() {
+        let nxt = next_cluster(txt, pos.offset.to_u64())
+        let nb = mutate_unit(b, pos.cell, pos.offset.to_u64(), nxt - pos.offset.to_u64(), "")
+        d.blocks[pos.block] = nb.clone()
+        d.rev += 1u64
+        record_single_block(mut ed, move b, move nb, pos.block, pos, clear_anchor(pos), pos, clear_anchor(pos))
+        return (d, ed)
+    }
+    if pos.block + 1u64 < d.blocks.len() {
+        let nb_next = d.blocks[pos.block + 1u64].clone()
+        if b.kind == doc.KIND_TABLE || nb_next.kind == doc.KIND_TABLE { return (d, ed) }
+        let sep = if b.kind == doc.KIND_CODE || nb_next.kind == doc.KIND_CODE { "\n" } else { "" }
+        let mb = mutate_unit(b, 0u32, b.plain.len(), 0u64, "${sep}${nb_next.plain}")
+        let before_v = slice_blocks(d, pos.block, 2u64)
+        replace_block_range(mut d, pos.block, 2u64, [move mb])
+        rebuild_meta_after_structural(mut d)
+        let after_v = slice_blocks(d, pos.block, 1u64)
+        record_multi_block(mut ed, before_v, after_v, pos.block, pos, clear_anchor(pos), pos, clear_anchor(pos))
+    }
+    (d, ed)
+}
+
+test "editor insert backspace undo redo ime table" {
+    provide { ffi.Native } { test_ed_run() }
+}
+
+pub fn extract_selected_text(d: doc.Doc, r: RangeSel) -> str {
+    if pos_eq(r.a, r.b) { return "" }
+    let a = clamp_pos(d, r.a)
+    let b = clamp_pos(d, r.b)
+    if a.block == b.block {
+        let pa = unit_plain(d, a)
+        let s = std.num.min(a.offset.to_u64(), pa.len())
+        let e = std.num.min(b.offset.to_u64(), pa.len())
+        if e <= s { return "" }
+        return pa[s..e].clone()
+    }
+    let out: str = ""
+    for bi in a.block..(b.block + 1u64) {
+        if bi >= d.blocks.len() { break }
+        if bi > a.block {
+            // separator added before each subsequent block below instead
+        }
+        if bi == a.block {
+            let pa = unit_plain(d, a)
+            if a.offset.to_u64() < pa.len() { out.push(pa[a.offset.to_u64()..]) }
+            if bi != b.block { out.push("\n\n") }
+        } else if bi == b.block {
+            let pb = unit_plain(d, b)
+            let e = std.num.min(b.offset.to_u64(), pb.len())
+            out.push(pb[0..e])
+        } else {
+            let blk = d.blocks[bi]
+            if blk.kind == doc.KIND_TABLE {
+                for ci in 0..blk.cells.len() {
+                    if ci > 0 { out.push("\n") }
+                    out.push(blk.cells[ci].plain)
+                }
+            } else { out.push(blk.plain) }
+            out.push("\n\n")
+        }
+    }
+    out
+}
+
+fn find_last_substr(hay: str, needle: str, before: u64) -> Option<u64> {
+    let hb: [u8] = hay
+    let nb: [u8] = needle
+    if nb.len() == 0 || before < nb.len() || before > hb.len() { return .None }
+    let i: u64 = before - nb.len()
+    while true {
+        if std.bytes.eq(hb[i..i + nb.len()], nb) { return .Some(i) }
+        if i == 0u64 { break }
+        i -= 1u64
+    }
+    .None
+}
+
+pub fn has_selection(ed: Editor) -> bool {
+    ed.anchor.offset != u32.MAX && !pos_eq(ed.caret, ed.anchor)
+}
+
+pub fn insert_table_block(ed_in: Editor, d_in: doc.Doc) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    ed.caret = clamp_pos(d, ed.caret)
+    let b_idx = ed.caret.block
+    let tbl = doc.Block {
+        id: d.next_id, kind: doc.KIND_TABLE, level: 0, list_ordered: false, list_num: 1u32, bullet: 45u32,
+        is_task: false, checked: false, lang: "", plain: "H1\nH2\nH3\n\n\n",
+        runs: [], cells: [], rows: 2u32, cols: 3u32, alignments: [0u32, 0u32, 0u32],
+        is_html_table: false, img_src: "", img_alt: "", raw_start: 0, raw_end: 0,
+        edited: true, line_start: 1u64, line_span: 3u64, height_px: 110.0, content_rev: 1u64,
+    }
+    d.next_id += 1u64
+    for r in 0..2u32 {
+        for c in 0..3u32 {
+            let txt = if r == 0u32 { "H" } else { "" }
+            tbl.cells.push(doc.Cell { row: r, col: c, colspan: 1u32, rowspan: 1u32, header: r == 0u32, align: 0u32, plain: txt.clone(), runs: [] })
+        }
+    }
+    let target_idx: u64 = b_idx
+    if b_idx >= d.blocks.len() {
+        d.blocks.push(move tbl)
+        target_idx = d.blocks.len() - 1u64
+    } else {
+        let cur = d.blocks[b_idx]
+        if cur.kind == doc.KIND_P && cur.plain.is_empty() {
+            d.blocks[b_idx] = move tbl
+            target_idx = b_idx
+        } else {
+            target_idx = b_idx + 1u64
+            let _ins = d.blocks.insert(target_idx, move tbl) catch { std.NotFound { .. } => {} }
+        }
+    }
+    rebuild_meta_after_structural(mut d)
+    let nc = Pos { block: target_idx, cell: 0u32, offset: 0u32 }
+    ed.caret = nc; ed.anchor = clear_anchor(nc)
+    (d, ed)
+}
+
+pub fn insert_text(ed_in: Editor, d_in: doc.Doc, text_in: str) -> (doc.Doc, Editor) {
+    let text = text_in.replace("\r\n", "\n").replace("\r", "\n")
+    let ed = ed_in.clone()
+    let mut_d = d_in.clone()
+    ed.caret = clamp_pos(mut_d, ed.caret)
+    if has_selection(ed) {
+        let r = sel_range(ed)
+        let start_idx = std.num.min(r.a.block, r.b.block)
+        let before_v = slice_blocks(mut_d, start_idx, r.b.block - start_idx + 1u64)
+        let old_c = r.a
+        let old_a = ed.anchor
+        if r.a.block == r.b.block {
+            let b0 = mut_d.blocks[r.a.block].clone()
+            if b0.kind != doc.KIND_TABLE {
+                let s = std.num.min(r.a.offset.to_u64(), b0.plain.len())
+                let e = std.num.min(r.b.offset.to_u64(), b0.plain.len())
+                let nb = mutate_unit(b0, 0u32, s, e - s, text)
+                let nc = Pos { block: r.a.block, cell: 0u32, offset: (s + text.len()).to_u32() }
+                mut_d.blocks[r.a.block] = nb.clone()
+                mut_d.rev += 1u64
+                record_single_block(mut ed, move b0, move nb, r.a.block, old_c, old_a, nc, clear_anchor(nc))
+                ed.caret = nc; ed.anchor = clear_anchor(nc)
+                return (mut_d, ed)
+            }
+        }
+        let first_b = mut_d.blocks[r.a.block].clone()
+        let head_txt = unit_plain(mut_d, r.a)
+        let tail_txt = unit_plain(mut_d, r.b)
+        let head_keep = if r.a.offset.to_u64() < head_txt.len() { head_txt[0..r.a.offset.to_u64()] } else { "" }
+        let tail_keep = if r.b.offset.to_u64() < tail_txt.len() { tail_txt[r.b.offset.to_u64()..] } else { "" }
+        let combined = "${head_keep}${tail_keep}"
+        let merged = first_b
+        if merged.kind == doc.KIND_RULE || merged.kind == doc.KIND_IMG || merged.kind == doc.KIND_TABLE { merged.kind = doc.KIND_P }
+        merged = mutate_unit(merged, 0u32, 0u64, merged.plain.len(), combined)
+        replace_block_range(mut mut_d, start_idx, r.b.block - start_idx + 1u64, [move merged])
+        let ed_mid = ed.clone()
+        ed_mid.caret = Pos { block: start_idx, cell: 0u32, offset: std.num.min(r.a.offset.to_u64(), combined.len()).to_u32() }
+        ed_mid.anchor = clear_anchor(ed_mid.caret)
+        let pair = insert_text_no_sel(ed_mid, mut_d, text)
+        let after_v = slice_blocks(pair.0, start_idx, std.num.max(1u64, pair.1.caret.block - start_idx + 1u64))
+        ed.caret = pair.1.caret
+        ed.anchor = clear_anchor(pair.1.caret)
+        record_multi_block(mut ed, before_v, after_v, start_idx, old_c, old_a, ed.caret, ed.anchor)
+        return (pair.0, ed)
+    }
+    insert_text_no_sel(ed, mut_d, text)
+}
+
+fn insert_text_no_sel(ed_in: Editor, d_in: doc.Doc, text: str) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    if text.is_empty() { return (d, ed) }
+    let old_c = ed.caret
+    let old_a = ed.anchor
+    let b_idx = ed.caret.block
+    if b_idx >= d.blocks.len() {
+        let nb = doc.make_block(mut d, doc.KIND_P, text.clone())
+        d.blocks.push(nb)
+        rebuild_meta_after_structural(mut d)
+        let nc = Pos { block: 0u64, cell: 0u32, offset: text.len().to_u32() }
+        record_multi_block(mut ed, [], slice_blocks(d, 0u64, 1u64), 0u64, Pos { block: 0, cell: 0, offset: 0u32 }, clear_anchor(old_c), nc, clear_anchor(nc))
+        ed.caret = nc; ed.anchor = clear_anchor(nc)
+        return (d, ed)
+    }
+    let cur_b = d.blocks[b_idx].clone()
+    if cur_b.kind == doc.KIND_TABLE {
+        let old_b = cur_b
+        let cell_txt = unit_plain_of(old_b, ed.caret.cell)
+        let old_w = doc.count_words(cell_txt)
+        let new_b = mutate_unit(old_b, ed.caret.cell, ed.caret.offset.to_u64(), 0u64, text)
+        let new_w = doc.count_words(unit_plain_of(new_b, ed.caret.cell))
+        let nc = Pos { block: b_idx, cell: ed.caret.cell, offset: ed.caret.offset + text.len().to_u32() }
+        d.blocks[b_idx] = new_b.clone()
+        if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
+        d.rev += 1u64
+        record_single_block(mut ed, move old_b, move new_b, b_idx, old_c, old_a, nc, clear_anchor(nc))
+        ed.caret = nc; ed.anchor = clear_anchor(nc)
+        return (d, ed)
+    }
+
+    if !text.contains("\n") && cur_b.kind != doc.KIND_RULE && cur_b.kind != doc.KIND_IMG {
+        let old_b = cur_b
+        let old_w = doc.count_words(old_b.plain)
+        let new_b = mutate_unit(old_b, 0u32, ed.caret.offset.to_u64(), 0u64, text)
+        let new_c = Pos { block: b_idx, cell: 0u32, offset: ed.caret.offset + text.len().to_u32() }
+        let last_ch: u8 = if text.len() > 0 { text.byte(text.len() - 1) } else { 0u8 }
+        if last_ch == 32u8 {
+            let stripped = new_b.plain.trim()
+            let conv_kind: u32 = 0u32
+            let conv_level: u32 = 0u32
+            let conv_ord = false
+            let prefix_len: u64 = 0u64
+            if stripped == "#" { conv_kind = doc.KIND_H; conv_level = 1u32; prefix_len = 2u64 }
+            else if stripped == "##" { conv_kind = doc.KIND_H; conv_level = 2u32; prefix_len = 3u64 }
+            else if stripped == "###" { conv_kind = doc.KIND_H; conv_level = 3u32; prefix_len = 4u64 }
+            else if stripped == "####" { conv_kind = doc.KIND_H; conv_level = 4u32; prefix_len = 5u64 }
+            else if stripped == "#####" { conv_kind = doc.KIND_H; conv_level = 5u32; prefix_len = 6u64 }
+            else if stripped == "######" { conv_kind = doc.KIND_H; conv_level = 6u32; prefix_len = 7u64 }
+            else if stripped == "-" || stripped == "*" || stripped == "+" { conv_kind = doc.KIND_LI; prefix_len = 2u64 }
+            else if stripped == ">" { conv_kind = doc.KIND_QUOTE; conv_level = 1u32; prefix_len = 2u64 }
+            else if stripped == "1." { conv_kind = doc.KIND_LI; conv_ord = true; prefix_len = 3u64 }
+            if conv_kind != 0u32 && new_b.plain.len() <= prefix_len {
+                new_b.kind = conv_kind; new_b.level = conv_level; new_b.list_ordered = conv_ord
+                new_b.bullet = if conv_ord { 46u32 } else { 45u32 }
+                new_b.plain = "".clone()
+                new_b.runs = []
+                new_c.offset = 0u32
+            }
+        } else if last_ch == '*' || last_ch == '`' || last_ch == '~' {
+            new_b = try_inline_wrap(new_b, mut new_c)
+        }
+        let new_w = doc.count_words(new_b.plain)
+        d.blocks[b_idx] = new_b.clone()
+        if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
+        if new_b.kind != old_b.kind { doc.rebuild_metadata_headings_only(mut d) }
+        d.rev += 1u64
+        record_single_block(mut ed, move old_b, move new_b, b_idx, old_c, old_a, new_c, clear_anchor(new_c))
+        ed.caret = new_c; ed.anchor = clear_anchor(new_c)
+        return (d, ed)
+    }
+
+    let before_blocks = slice_blocks(d, b_idx, 1u64)
+    let old_txt = cur_b.plain
+    let s = std.num.min(ed.caret.offset.to_u64(), old_txt.len())
+    let head_text = old_txt[0..s].clone()
+    let tail_text = old_txt[s..].clone()
+    let parts = text.split("\n")
+
+    if cur_b.kind == doc.KIND_RULE || cur_b.kind == doc.KIND_IMG {
+        let to_insert: Vec<doc.Block> = []
+        for pi in 0..parts.len() {
+            if pi == 0u64 && parts[0].is_empty() { continue }
+            let p = parts[pi].clone()
+            to_insert.push(doc.make_block(mut d, doc.KIND_P, p))
+        }
+        let cnt = to_insert.len()
+        replace_block_range(mut d, b_idx + 1u64, 0u64, to_insert)
+        rebuild_meta_after_structural(mut d)
+        let last_i = if cnt > 0 { b_idx + cnt } else { b_idx + 1u64 }
+        let nc = Pos { block: last_i, cell: 0u32, offset: if cnt > 0 { parts[parts.len() - 1u64].len().to_u32() } else { 0u32 } }
+        record_multi_block(mut ed, [], slice_blocks(d, b_idx + 1u64, cnt), b_idx + 1u64, old_c, old_a, nc, clear_anchor(nc))
+        ed.caret = nc; ed.anchor = clear_anchor(nc)
+        return (d, ed)
+    }
+
+    let produced: Vec<doc.Block> = []
+    let first_joined = "${head_text}${parts[0]}"
+    let fb = mutate_unit(cur_b, 0u32, 0u64, old_txt.len(), first_joined)
+    let f_trim = fb.plain.trim()
+    if f_trim == "```" || (f_trim.starts_with("```") && f_trim.len() < 16u64 && parts.len() == 2u64) {
+        fb.kind = doc.KIND_CODE
+        fb.lang = f_trim[3..].trim().clone()
+        fb.plain = "".clone()
+        fb.runs = []
+    } else if f_trim == "---" || f_trim == "***" {
+        fb.kind = doc.KIND_RULE; fb.plain = "".clone(); fb.runs = []
+    }
+    produced.push(fb)
+
+    for pi in 1u64..parts.len() - 1u64 {
+        produced.push(doc.make_block(mut d, doc.KIND_P, parts[pi].clone()))
+    }
+
+    let last_block = cur_b.clone()
+    if cur_b.kind == doc.KIND_LI && cur_b.bullet != 0u32 && parts.len() == 2u64 {
+        if head_text.trim().is_empty() {
+            last_block = doc.make_block(mut d, doc.KIND_P, tail_text.clone())
+        } else {
+            last_block = mutate_unit(cur_b, 0u32, 0u64, old_txt.len(), "${parts[1]}${tail_text}")
+            last_block.list_num = cur_b.list_num + 1u32
+        }
+    } else {
+        last_block = mutate_unit(cur_b, 0u32, 0u64, old_txt.len(), "${parts[parts.len() - 1u64]}${tail_text}")
+        last_block.bullet = 0u32
+        if cur_b.kind == doc.KIND_LI && parts.len() > 2u64 { last_block.bullet = cur_b.bullet }
+    }
+    produced.push(move last_block)
+
+    replace_block_range(mut d, b_idx, 1u64, produced)
+    rebuild_meta_after_structural(mut d)
+    let last_idx = b_idx + parts.len() - 1u64
+    let new_c = Pos { block: last_idx, cell: 0u32, offset: parts[parts.len() - 1u64].len().to_u32() }
+    if d.blocks[b_idx].kind == doc.KIND_CODE && f_trim.starts_with("```") {
+        new_c = Pos { block: b_idx, cell: 0u32, offset: 0u32 }
+    }
+    record_multi_block(mut ed, before_blocks, slice_blocks(d, b_idx, last_idx - b_idx + 1u64), b_idx, old_c, old_a, new_c, clear_anchor(new_c))
+    ed.caret = new_c; ed.anchor = clear_anchor(new_c)
+    (d, ed)
+}
+
+fn is_extend_cp(cp: u32) -> bool {
+    (cp >= 0x0300u32 && cp <= 0x036Fu32) || (cp >= 0x1AB0u32 && cp <= 0x1AFFu32) ||
+    (cp >= 0x1DC0u32 && cp <= 0x1DFFu32) || (cp >= 0x20D0u32 && cp <= 0x20FFu32) ||
+    (cp >= 0xFE00u32 && cp <= 0xFE0Fu32) || (cp >= 0xE0100u32 && cp <= 0xE01EFu32) ||
+    (cp >= 0x1F3FBu32 && cp <= 0x1F3FFu32) || (cp >= 0x0900u32 && cp <= 0x0903u32) ||
+    (cp >= 0x093Au32 && cp <= 0x094Fu32)
+}
+
+pub fn move_caret_left(ed_in: Editor, d: doc.Doc, shift: bool, word: bool) -> Editor {
+    let ed = ed_in.clone()
+    let old_c = ed.caret
+    let base = ed.caret
+    if has_selection(ed) && !shift {
+        base = sel_range(ed).a
+        ed.caret = base; ed.anchor = clear_anchor(base)
+        return ed
+    }
+    let nc = base
+    let txt = unit_plain(d, base)
+    if word {
+        let s = word_start_at(txt, base.offset.to_u64())
+        if s < base.offset.to_u64() { nc.offset = s.to_u32() }
+        else if base.block > 0u64 {
+            nc.block -= 1u64; nc.cell = 0u32
+            nc.offset = unit_plain(d, nc).len().to_u32()
+        }
+    } else if base.offset > 0u32 {
+        nc.offset = prev_cluster(txt, base.offset.to_u64()).to_u32()
+    } else if base.block > 0u64 {
+        nc.block -= 1u64; nc.cell = 0u32
+        nc.offset = unit_plain(d, nc).len().to_u32()
+    }
+    nc = clamp_pos(d, nc)
+    ed.caret = nc
+    if shift { if ed.anchor.offset == u32.MAX { ed.anchor = old_c } }
+    else { ed.anchor = clear_anchor(nc) }
+    ed
+}
+
+pub fn move_caret_right(ed_in: Editor, d: doc.Doc, shift: bool, word: bool) -> Editor {
+    let ed = ed_in.clone()
+    let old_c = ed.caret
+    let base = ed.caret
+    if has_selection(ed) && !shift {
+        base = sel_range(ed).b
+        ed.caret = base; ed.anchor = clear_anchor(base)
+        return ed
+    }
+    let nc = base
+    let txt = unit_plain(d, base)
+    if word {
+        let e = word_end_at(txt, base.offset.to_u64())
+        if e > base.offset.to_u64() { nc.offset = e.to_u32() }
+        else if base.block + 1u64 < d.blocks.len() { nc.block += 1u64; nc.cell = 0u32; nc.offset = 0u32 }
+    } else if base.offset.to_u64() < txt.len() {
+        nc.offset = next_cluster(txt, base.offset.to_u64()).to_u32()
+    } else if base.block + 1u64 < d.blocks.len() {
+        nc.block += 1u64; nc.cell = 0u32; nc.offset = 0u32
+    }
+    nc = clamp_pos(d, nc)
+    ed.caret = nc
+    if shift { if ed.anchor.offset == u32.MAX { ed.anchor = old_c } }
+    else { ed.anchor = clear_anchor(nc) }
+    ed
+}
+
+fn mutate_unit(b: doc.Block, cell: u32, off: u64, del_len: u64, ins: str) -> doc.Block {
+    let out_b = b.clone()
+    if out_b.kind == doc.KIND_TABLE {
+        if cell.to_u64() >= out_b.cells.len() { return out_b }
+        let idx = cell.to_u64()
+        let old_plain = out_b.cells[idx].plain
+        let s = std.num.min(off, old_plain.len())
+        let e = std.num.min(off + del_len, old_plain.len())
+        let nt = "${old_plain[0..s]}${ins}${old_plain[e..]}"
+        out_b.cells[idx].plain = nt.clone()
+        out_b.cells[idx].runs = [doc.Run { text: nt, flags: 0, link: "" }]
+        let bp: str = ""
+        for ci in 0..out_b.cells.len() {
+            if ci > 0 { bp.push("\n") }
+            bp.push(out_b.cells[ci].plain)
+        }
+        out_b.plain = bp
+        out_b.edited = true
+        out_b.content_rev += 1u64
+        return out_b
+    }
+    let old_plain = out_b.plain
+    let s = std.num.min(off, old_plain.len())
+    let e = std.num.min(off + del_len, old_plain.len())
+    let nt = "${old_plain[0..s]}${ins}${old_plain[e..]}"
+    out_b.plain = nt.clone()
+    out_b.runs = [doc.Run { text: nt, flags: if out_b.kind == doc.KIND_CODE { 4u32 } else { 0u32 }, link: "" }]
+    out_b.edited = true
+    out_b.content_rev += 1u64
+    out_b
+}
+
+pub fn next_cluster(text: str, at_in: u64) -> u64 {
+    let b: [u8] = text
+    if at_in >= b.len() { return b.len() }
+    let at = snap_boundary(text, at_in)
+    let step = decode_cp(b, at).1
+    let pos = at + step
+    let first_cp = decode_cp(b, at).0
+    if first_cp >= 0x1F1E6u32 && first_cp <= 0x1F1FFu32 && pos < b.len() {
+        let (cp2, st2) = decode_cp(b, pos)
+        if cp2 >= 0x1F1E6u32 && cp2 <= 0x1F1FFu32 { return pos + st2 }
+    }
+    while pos < b.len() {
+        let (cp, st) = decode_cp(b, pos)
+        if is_extend_cp(cp) { pos += st; continue }
+        if cp == 0x200Du32 {
+            pos += st
+            if pos < b.len() { pos += decode_cp(b, pos).1 }
+            continue
+        }
+        break
+    }
+    std.num.min(pos, b.len())
+}
+
+pub fn pos_eq(a: Pos, b: Pos) -> bool {
+    a.block == b.block && a.cell == b.cell && a.offset == b.offset
+}
+
+pub fn pos_lt(a: Pos, b: Pos) -> bool {
+    if a.block != b.block { return a.block < b.block }
+    if a.cell != b.cell { return a.cell < b.cell }
+    a.offset < b.offset
+}
+
+pub fn prev_cluster(text: str, at_in: u64) -> u64 {
+    let b: [u8] = text
+    let at = snap_boundary(text, at_in)
+    if at == 0u64 { return 0u64 }
+    let p = at - 1u64
+    while p > 0u64 && (b[p] & 0xC0u8) == 0x80u8 { p -= 1u64 }
+    let cp_last = decode_cp(b, p).0
+    if cp_last >= 0x1F1E6u32 && cp_last <= 0x1F1FFu32 && p >= 4u64 {
+        let cp_prev = decode_cp(b, p - 4u64).0
+        if cp_prev >= 0x1F1E6u32 && cp_prev <= 0x1F1FFu32 { p -= 4u64 }
+    }
+    while p > 0u64 {
+        let q = p - 1u64
+        while q > 0u64 && (b[q] & 0xC0u8) == 0x80u8 { q -= 1u64 }
+        let prev_cp = decode_cp(b, q).0
+        if is_extend_cp(prev_cp) { p = q; continue }
+        if prev_cp == 0x200Du32 {
+            p = q
+            if p > 0u64 {
+                let r = p - 1u64
+                while r > 0u64 && (b[r] & 0xC0u8) == 0x80u8 { r -= 1u64 }
+                p = r
+            }
+            continue
+        }
+        break
+    }
+    p
+}
+
+fn rebuild_meta_after_structural(mut d: doc.Doc) {
+    let next_num: u32 = 1u32
+    let in_list = false
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        if b.kind == doc.KIND_LI && b.list_ordered && b.bullet != 0u32 {
+            if in_list { d.blocks[i].list_num = next_num; next_num += 1u32 }
+            else { next_num = b.list_num + 1u32; in_list = true }
+        } else { in_list = false; next_num = 1u32 }
+    }
+    doc.rebuild_metadata_headings_only(mut d)
+    let w: u64 = 0
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        if b.kind == doc.KIND_TABLE {
+            for ci in 0..b.cells.len() { w += doc.count_words(b.cells[ci].plain) }
+        } else { w += doc.count_words(b.plain) }
+    }
+    d.words = w
+    d.rev += 1u64
+}
+
+fn rebuild_table_plain_of(b: doc.Block) -> str {
+    let s: str = ""
+    for i in 0..b.cells.len() {
+        if i > 0 { s.push("\n") }
+        s.push(b.cells[i].plain)
+    }
+    s
+}
+
+fn record_multi_block(mut ed: Editor, move before: Vec<doc.Block>, move after: Vec<doc.Block>, start: u64, old_c: Pos, old_a: Pos, new_c: Pos, new_a: Pos) {
+    let before_count = before.len()
+    let after_count = after.len()
+    ed.undo.push(EditRecord {
+        before: move before, after: move after, start,
+        before_count, after_count,
+        old_caret: old_c, old_anchor: old_a, new_caret: new_c, new_anchor: new_a,
+    })
+    if ed.undo.len() > 100u64 { ed.undo.try_remove(0u64) }
+    ed.redo.clear()
+    ed.dirty = true
+}
+
+fn record_single_block(mut ed: Editor, move before: doc.Block, move after: doc.Block, idx: u64, old_c: Pos, old_a: Pos, new_c: Pos, new_a: Pos) {
+    let same = before.plain == after.plain && before.kind == after.kind && before.checked == after.checked
+    if same && before.kind == doc.KIND_TABLE {
+        if before.cells.len() != after.cells.len() { same = false }
+        else {
+            for ci in 0..before.cells.len() {
+                if before.cells[ci].plain != after.cells[ci].plain { same = false; break }
+            }
+        }
+    }
+    if same { return }
+    let bvec: Vec<doc.Block> = [before]
+    let avec: Vec<doc.Block> = [after]
+    ed.undo.push(EditRecord {
+        before: bvec, after: avec, start: idx,
+        before_count: 1, after_count: 1,
+        old_caret: old_c, old_anchor: old_a, new_caret: new_c, new_anchor: new_a,
+    })
+    if ed.undo.len() > 100u64 { ed.undo.try_remove(0u64) }
+    ed.redo.clear()
+    ed.dirty = true
+}
+
+pub fn redo(ed_in: Editor, d_in: doc.Doc) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    if ed.redo.len() == 0 { return (d, ed) }
+    let rec = ed.redo.pop() catch { std.NotFound { .. } => return (d, ed) }
+    let rr = EditRecord {
+        before: rec.before.clone(), after: rec.after.clone(), start: rec.start,
+        before_count: rec.before_count, after_count: rec.after_count,
+        old_caret: rec.old_caret, old_anchor: rec.old_anchor, new_caret: rec.new_caret, new_anchor: rec.new_anchor,
+    }
+    let pair = apply_undo_record(d, rec.clone(), true)
+    rebuild_meta_after_structural(mut pair.0)
+    ed.caret = clamp_pos(pair.0, pair.1)
+    ed.anchor = pair.2
+    ed.undo.push(move rr)
+    ed.dirty = true
+    (pair.0, ed)
+}
+
+fn replace_block_range(mut d: doc.Doc, start: u64, remove_count: u64, replacements: Vec<doc.Block>) {
+    let n_del = std.num.min(remove_count, if start < d.blocks.len() { d.blocks.len() - start } else { 0u64 })
+    for _i in 0..n_del {
+        d.blocks.try_remove(start)
+    }
+    for ri in 0..replacements.len() {
+        let b = replacements[ri].clone()
+        if start + ri <= d.blocks.len() {
+            let _ins = d.blocks.insert(start + ri, move b) catch { std.NotFound { .. } => {} }
+        }
+    }
+}
+
+pub fn replace_match(ed_in: Editor, d_in: doc.Doc, block_idx: u64, cell: u32, start: u32, end: u32, repl_in: str) -> (doc.Doc, Editor, bool) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    if block_idx >= d.blocks.len() { return (d, ed, false) }
+    let repl = repl_in.replace("\r", "").replace("\n", "")
+    let b0 = d.blocks[block_idx].clone()
+    if b0.kind == doc.KIND_TABLE {
+        let ci = cell.to_u64()
+        if ci >= b0.cells.len() { return (d, ed, false) }
+        let txt = b0.cells[ci].plain
+        if end.to_u64() > txt.len() || start >= end { return (d, ed, false) }
+        let nb = mutate_unit(b0, cell, start.to_u64(), (end - start).to_u64(), repl)
+        let new_c = Pos { block: block_idx, cell, offset: start + repl.len().to_u32() }
+        d.blocks[block_idx] = nb.clone()
+        d.rev += 1u64
+        record_single_block(mut ed, move b0, move nb, block_idx, ed.caret, ed.anchor, new_c, clear_anchor(new_c))
+        return (d, ed, true)
+    }
+    if end.to_u64() > b0.plain.len() || start >= end { return (d, ed, false) }
+    let nb = mutate_unit(b0, 0u32, start.to_u64(), (end - start).to_u64(), repl)
+    let new_c = Pos { block: block_idx, cell: 0u32, offset: start + repl.len().to_u32() }
+    d.blocks[block_idx] = nb.clone()
+    d.rev += 1u64
+    record_single_block(mut ed, move b0, move nb, block_idx, ed.caret, ed.anchor, new_c, clear_anchor(new_c))
+    (d, ed, true)
+}
+
+pub fn sel_range(ed: Editor) -> RangeSel {
+    if pos_lt(ed.caret, ed.anchor) { return RangeSel { a: ed.caret, b: ed.anchor } }
+    RangeSel { a: ed.anchor, b: ed.caret }
+}
+
+fn slice_blocks(d: doc.Doc, start: u64, count: u64) -> Vec<doc.Block> {
+    let out: Vec<doc.Block> = []
+    let end = std.num.min(start + count, d.blocks.len())
+    for i in start..end { out.push(d.blocks[i].clone()) }
+    out
+}
+
+fn snap_boundary(text: str, off: u64) -> u64 {
+    let b: [u8] = text
+    if off >= b.len() { return b.len() }
+    let p = off
+    while p > 0u64 && (b[p] & 0xC0u8) == 0x80u8 { p -= 1u64 }
+    p
+}
+
+fn sort_cells_by_pos(mut b: doc.Block) {
+    let n = b.cells.len()
+    for i in 1..n {
+        let j = i
+        while j > 0u64 {
+            let prev = b.cells[j - 1u64]
+            let cur = b.cells[j]
+            if prev.row < cur.row || (prev.row == cur.row && prev.col <= cur.col) { break }
+            b.cells.swap(j - 1u64, j)
+            j -= 1u64
+        }
+    }
+}
+
+fn style_runs_range(runs: [doc.Run], s: u64, e: u64, bit: u32) -> Vec<doc.Run> {
+    let out: Vec<doc.Run> = []
+    let pos: u64 = 0
+    for i in 0..runs.len() {
+        let r = runs[i].clone()
+        let rl = r.text.len()
+        let rs = pos
+        let re = pos + rl
+        let os = std.num.max(rs, s)
+        let oe = std.num.min(re, e)
+        if os < oe {
+            if os > rs { out.push(doc.Run { text: r.text[0..os - rs].clone(), flags: r.flags, link: r.link.clone() }) }
+            let sub = r.text[os - rs..oe - rs].clone()
+            let nf = if (r.flags & bit) != 0u32 { r.flags & ~bit } else { r.flags | bit }
+            out.push(doc.Run { text: sub, flags: nf, link: r.link.clone() })
+            if re > oe { out.push(doc.Run { text: r.text[oe - rs..].clone(), flags: r.flags, link: r.link.clone() }) }
+        } else { out.push(r) }
+        pos = re
+    }
+    doc.merge_runs(out)
+}
+
+pub fn table_op(ed_in: Editor, d_in: doc.Doc, op: u64) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    ed.caret = clamp_pos(d, ed.caret)
+    let bi = ed.caret.block
+    if bi >= d.blocks.len() { return (d, ed) }
+    let b0 = d.blocks[bi].clone()
+    if b0.kind != doc.KIND_TABLE { return (d, ed) }
+    let old_r: u32 = 0u32
+    let old_c: u32 = 0u32
+    if ed.caret.cell.to_u64() < b0.cells.len() {
+        old_r = b0.cells[ed.caret.cell.to_u64()].row
+        old_c = b0.cells[ed.caret.cell.to_u64()].col
+    }
+    let nb = b0.clone()
+    let nc = ed.caret
+    if op == 7u64 || op == 8u64 || op == 9u64 {
+        let al: u32 = if op == 7u64 { 1u32 } else if op == 8u64 { 2u32 } else { 3u32 }
+        if old_c < nb.alignments.len() { nb.alignments[old_c] = al }
+        for ci in 0..nb.cells.len() { if nb.cells[ci].col == old_c { nb.cells[ci].align = al } }
+    } else if op == 1u64 || op == 2u64 {
+        let target_r = if op == 1u64 { old_r + 1u32 } else { old_r }
+        for ci in 0..nb.cells.len() { if nb.cells[ci].row >= target_r { nb.cells[ci].row += 1u32 } }
+        for c in 0..nb.cols {
+            let al: u32 = if c < nb.alignments.len() { nb.alignments[c] } else { 0u32 }
+            nb.cells.push(doc.Cell { row: target_r, col: c, colspan: 1u32, rowspan: 1u32, header: false, align: al, plain: "", runs: [] })
+        }
+        nb.rows += 1u32
+        sort_cells_by_pos(mut nb)
+        for ci in 0..nb.cells.len() { if nb.cells[ci].row == target_r && nb.cells[ci].col == old_c { nc.cell = ci.to_u32(); nc.offset = 0u32; break } }
+    } else if op == 3u64 {
+        if nb.rows > 1u32 {
+            nb.rows -= 1u32
+            let kept: Vec<doc.Cell> = []
+            for ci in 0..nb.cells.len() {
+                let cell = nb.cells[ci].clone()
+                if cell.row == old_r { continue }
+                if cell.row > old_r { cell.row -= 1u32 }
+                kept.push(move cell)
+            }
+            nb.cells = kept
+        }
+        nc.cell = 0u32; nc.offset = 0u32
+        for ci in 0..nb.cells.len() { if nb.cells[ci].row == std.num.min<u32>(old_r, (nb.rows - 1u32)) && nb.cells[ci].col == old_c { nc.cell = ci.to_u32(); break } }
+    } else if op == 4u64 || op == 5u64 {
+        let target_c = if op == 4u64 { old_c + 1u32 } else { old_c }
+        for ci in 0..nb.cells.len() { if nb.cells[ci].col >= target_c { nb.cells[ci].col += 1u32 } }
+        for r in 0..nb.rows {
+            nb.cells.push(doc.Cell { row: r, col: target_c, colspan: 1u32, rowspan: 1u32, header: r == 0u32, align: 0u32, plain: "", runs: [] })
+        }
+        nb.cols += 1u32
+        let idx_al: u64 = std.num.min(target_c.to_u64(), nb.alignments.len())
+        let _ins2 = nb.alignments.insert(idx_al, 0u32) catch { std.NotFound { .. } => {} }
+        sort_cells_by_pos(mut nb)
+        for ci in 0..nb.cells.len() { if nb.cells[ci].row == old_r && nb.cells[ci].col == target_c { nc.cell = ci.to_u32(); nc.offset = 0u32; break } }
+    } else if op == 6u64 {
+        if nb.cols > 1u32 {
+            nb.cols -= 1u32
+            let kept: Vec<doc.Cell> = []
+            for ci in 0..nb.cells.len() {
+                let cell = nb.cells[ci].clone()
+                if cell.col == old_c { continue }
+                if cell.col > old_c { cell.col -= 1u32 }
+                kept.push(move cell)
+            }
+            nb.cells = kept
+            if old_c < nb.alignments.len() { nb.alignments.try_remove(old_c.to_u64()) }
+        }
+        nc.cell = 0u32; nc.offset = 0u32
+    }
+    nb.plain = rebuild_table_plain_of(nb)
+    nb.edited = true
+    nb.content_rev += 1u64
+    d.blocks[bi] = nb.clone()
+    d.rev += 1u64
+    record_single_block(mut ed, move b0, move nb, bi, ed.caret, ed.anchor, nc, clear_anchor(nc))
+    ed.caret = nc; ed.anchor = clear_anchor(nc)
+    (d, ed)
+}
+
+fn test_ed_run() needs { ffi.Native } {
+    let d0 = doc.parse("第一段文字\n\n第二段文字\n\n## 标题三\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n", "t.md")
+    let ed = Editor.new()
+    let d = d0.clone()
+    ed.caret = Pos { block: 1, cell: 0u32, offset: 3u32 }
+    let p1 = insert_text(ed, d, "X")
+    d = p1.0; ed = p1.1
+    assert d.blocks[1].plain.contains("X")
+    assert ed.undo.len() == 1u64
+
+    let p2 = backspace(ed, d)
+    d = p2.0; ed = p2.1
+    assert d.blocks[1].plain == d0.blocks[1].plain
+    assert ed.undo.len() == 2u64
+
+    let pu = undo(ed, d)
+    d = pu.0; ed = pu.1
+    assert d.blocks[1].plain.contains("X")
+    assert ed.redo.len() == 1u64
+
+    ed.caret = Pos { block: 0, cell: 0u32, offset: 0u32 }
+    let p3 = backspace(ed, d)
+    d = p3.0; ed = p3.1
+    assert ed.redo.len() == 1u64
+
+    let p4 = redo(ed, d)
+    d = p4.0; ed = p4.1
+    assert !d.blocks[1].plain.contains("X")
+
+    ed.caret = Pos { block: 1, cell: 0u32, offset: 3u32 }
+    let p5 = insert_text(ed, d, "\n")
+    d = p5.0; ed = p5.1
+    assert d.blocks.len() == d0.blocks.len() + 1u64
+
+    let p6 = undo(ed, d)
+    d = p6.0; ed = p6.1
+    assert d.blocks.len() == d0.blocks.len()
+
+    let md2 = doc.parse("abc", "x.md")
+    let ed2 = Editor.new()
+    md2.blocks[0].plain = "".clone()
+    md2.blocks[0].runs = []
+    ed2.caret = Pos { block: 0, cell: 0u32, offset: 0u32 }
+    let a1 = insert_text(ed2, md2, "#")
+    md2 = a1.0; ed2 = a1.1
+    let a2 = insert_text(ed2, md2, " ")
+    md2 = a2.0; ed2 = a2.1
+    assert md2.blocks[0].kind == doc.KIND_H
+
+    let flag_s = "\u{1F1E8}\u{1F1F3}"
+    assert prev_cluster(flag_s, flag_s.len()) == 0u64
+    assert next_cluster(flag_s, 0u64) == flag_s.len()
+
+    let mt = doc.parse("| a | b |\n|---|---|\n| 1 | 2 |", "t.md")
+    let et = Editor.new()
+    et.caret = Pos { block: 0, cell: 0u32, offset: 0u32 }
+    let tp = table_op(et, mt, 1u64)
+    mt = tp.0; et = tp.1
+    assert mt.blocks[0].rows == 3u32
+}
+
+pub fn toggle_style(ed_in: Editor, d_in: doc.Doc, style_bit: u32) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    ed.caret = clamp_pos(d, ed.caret)
+    let b_idx = ed.caret.block
+    if b_idx >= d.blocks.len() { return (d, ed) }
+    let old_b = d.blocks[b_idx].clone()
+    let new_b = old_b.clone()
+    if old_b.kind == doc.KIND_TABLE {
+        let ci = ed.caret.cell.to_u64()
+        if ci >= old_b.cells.len() { return (d, ed) }
+        let rlen = new_b.cells[ci].plain.len()
+        new_b.cells[ci].runs = style_runs_range(new_b.cells[ci].runs, 0u64, rlen, style_bit)
+    } else {
+        let r = if has_selection(ed) { sel_range(ed) } else { RangeSel { a: Pos { block: b_idx, cell: 0, offset: word_start_at(old_b.plain, ed.caret.offset.to_u64()).to_u32() }, b: Pos { block: b_idx, cell: 0, offset: word_end_at(old_b.plain, ed.caret.offset.to_u64()).to_u32() } } }
+        let s = std.num.min(r.a.offset.to_u64(), new_b.plain.len())
+        let e = std.num.min(r.b.offset.to_u64(), new_b.plain.len())
+        if s >= e { return (d, ed) }
+        new_b.runs = style_runs_range(new_b.runs, s, e, style_bit)
+    }
+    new_b.edited = true
+    new_b.content_rev += 1u64
+    d.blocks[b_idx] = new_b.clone()
+    d.rev += 1u64
+    record_single_block(mut ed, move old_b, move new_b, b_idx, ed.caret, ed.anchor, ed.caret, ed.anchor)
+    (d, ed)
+}
+
+fn try_inline_wrap(b: doc.Block, mut out_c: Pos) -> doc.Block {
+    let pl = b.plain
+    if pl.ends_with("**") && pl.len() >= 5u64 {
+        let prefix = pl[..(pl.len() - 2u64)]
+        if find_last_substr(prefix, "**", prefix.len()) is .Some(o) {
+            let inner = prefix[o + 2u64..].clone()
+            if !inner.is_empty() {
+                let head = prefix[0..o].clone()
+                let nb = b.clone()
+                nb.plain = "${head}${inner}"
+                nb.runs = [doc.Run { text: head, flags: 0, link: "" }, doc.Run { text: inner, flags: 1u32, link: "" }]
+                nb.edited = true
+                out_c.offset = nb.plain.len().to_u32()
+                return nb
+            }
+        }
+    }
+    if pl.ends_with("`") && pl.len() >= 3u64 {
+        let prefix = pl[..(pl.len() - 1u64)]
+        if find_last_substr(prefix, "`", prefix.len()) is .Some(o) {
+            let inner = prefix[o + 1u64..].clone()
+            if !inner.is_empty() {
+                let head = prefix[0..o].clone()
+                let nb = b.clone()
+                nb.plain = "${head}${inner}"
+                nb.runs = [doc.Run { text: head, flags: 0, link: "" }, doc.Run { text: inner, flags: 4u32, link: "" }]
+                nb.edited = true
+                out_c.offset = nb.plain.len().to_u32()
+                return nb
+            }
+        }
+    }
+    if pl.ends_with("~~") && pl.len() >= 5u64 {
+        let prefix = pl[..(pl.len() - 2u64)]
+        if find_last_substr(prefix, "~~", prefix.len()) is .Some(o) {
+            let inner = prefix[o + 2u64..].clone()
+            if !inner.is_empty() {
+                let head = prefix[0..o].clone()
+                let nb = b.clone()
+                nb.plain = "${head}${inner}"
+                nb.runs = [doc.Run { text: head, flags: 0, link: "" }, doc.Run { text: inner, flags: 8u32, link: "" }]
+                nb.edited = true
+                out_c.offset = nb.plain.len().to_u32()
+                return nb
+            }
+        }
+    }
+    b.clone()
+}
+
+pub fn undo(ed_in: Editor, d_in: doc.Doc) -> (doc.Doc, Editor) {
+    let ed = ed_in.clone()
+    let d = d_in.clone()
+    if ed.undo.len() == 0 { return (d, ed) }
+    let rec = ed.undo.pop() catch { std.NotFound { .. } => return (d, ed) }
+    let rr = EditRecord {
+        before: rec.before.clone(), after: rec.after.clone(), start: rec.start,
+        before_count: rec.before_count, after_count: rec.after_count,
+        old_caret: rec.old_caret, old_anchor: rec.old_anchor, new_caret: ed.caret, new_anchor: ed.anchor,
+    }
+    let pair = apply_undo_record(d, rec.clone(), false)
+    rebuild_meta_after_structural(mut pair.0)
+    ed.caret = clamp_pos(pair.0, pair.1)
+    ed.anchor = pair.2
+    ed.redo.push(move rr)
+    ed.dirty = true
+    (pair.0, ed)
+}
+
+fn unit_plain(d: doc.Doc, pos: Pos) -> str {
+    if pos.block >= d.blocks.len() { return "" }
+    let b = d.blocks[pos.block]
+    if b.kind == doc.KIND_TABLE {
+        if pos.cell.to_u64() >= b.cells.len() { return "" }
+        return b.cells[pos.cell.to_u64()].plain.clone()
+    }
+    b.plain.clone()
+}
+
+fn unit_plain_of(b: doc.Block, cell: u32) -> str {
+    if b.kind == doc.KIND_TABLE && cell.to_u64() < b.cells.len() { return b.cells[cell.to_u64()].plain.clone() }
+    b.plain.clone()
+}
+
+fn word_end_at(text: str, at: u64) -> u64 {
+    let b: [u8] = text
+    let p = std.num.min(at, b.len())
+    if p >= b.len() { return b.len() }
+    let c0 = b[p]
+    if c0 == 32u8 || c0 == 9u8 || c0 == 10u8 {
+        let q = p
+        while q < b.len() && (b[q] == 32u8 || b[q] == 9u8) { q += 1u64 }
+        return q
+    }
+    let is_w = (c0 >= 48u8 && c0 <= 57u8) || (c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8) || c0 == 95u8
+    let e = p
+    while e < b.len() {
+        let pc = b[e]
+        let pw = (pc >= 48u8 && pc <= 57u8) || (pc >= 65u8 && pc <= 90u8) || (pc >= 97u8 && pc <= 122u8) || pc == 95u8
+        if e > p && pw != is_w { break }
+        if !pw && pc != 95u8 { break }
+        e = next_cluster(text, e)
+    }
+    e
+}
+
+fn word_start_at(text: str, at: u64) -> u64 {
+    let b: [u8] = text
+    if b.len() == 0u64 { return 0u64 }
+    let p = std.num.min(at, b.len())
+    if p == b.len() { p = prev_cluster(text, p) }
+    if p >= b.len() { return b.len() }
+    let pc0 = b[p]
+    let is_w = (pc0 >= 48u8 && pc0 <= 57u8) || (pc0 >= 65u8 && pc0 <= 90u8) || (pc0 >= 97u8 && pc0 <= 122u8) || pc0 == 95u8 || pc0 >= 128u8
+    let s = p
+    while s > 0u64 {
+        let prev = prev_cluster(text, s)
+        let pc = b[prev]
+        let pw = (pc >= 48u8 && pc <= 57u8) || (pc >= 65u8 && pc <= 90u8) || (pc >= 97u8 && pc <= 122u8) || pc == 95u8 || pc >= 128u8
+        if pw != is_w { break }
+        s = prev
+    }
+    s
+}
+
+pub struct Editor {
+    pub caret: Pos,
+    pub anchor: Pos,     // offset == u32.MAX means no selection
+    pub dirty: bool,
+    pub undo: Vec<EditRecord>,
+    pub redo: Vec<EditRecord>,
+}

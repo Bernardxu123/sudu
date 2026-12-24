@@ -1,0 +1,254 @@
+namespace app
+
+pub struct App {
+    pub win: u64,
+    pub win_w: f32,
+    pub win_h: f32,
+    pub maximized: bool,
+    pub focused: bool,
+
+    pub session: session.Session,
+    pub lang: u64,
+    pub theme_idx: u64,
+    pub font_scale: f32,
+    pub width_mode: u64,
+    pub sidebar_open: bool,
+    pub show_line_numbers: bool,
+    pub body_font: str,
+    pub code_font: str,
+    pub font_rev: u64,
+    pub offline: bool,
+
+    pub doc: doc.Doc,
+    pub path: str,            // empty if untitled/welcome
+    pub editing: bool,
+    pub editor: editor.Editor,
+    pub doc_rev: u64,         // widget cache sync key
+    pub cache: layout.Cache,
+    pub temp_rich: u64,
+
+    // Scroll & motion
+    pub scroll_spring: motion.Spring,
+    pub mode_pill_spring: motion.Spring,
+    pub viewport_y: f32,      // current displayed scroll y (from spring)
+    pub anim_scroll_to: f32,  // target of explicit scroll-to animation (-1 if none)
+    pub theme_from_pal: theme.Palette,
+    pub theme_to_pal: theme.Palette,
+    pub theme_anim_start: u64, // ns
+    pub theme_anim_dur: u64,
+    pub pal: theme.Palette,
+
+    // Theme popover state & hover animations
+    pub settings_open: bool,
+    pub about_open: bool,
+    pub modal: u64,
+    pub pending_action: u64,  // 1 = close window, 2 = open file dialog, 3 = open folder dialog, 4 = open path (in pending_open_path), 5 = reload, 6 = toggle edit off
+    pub pending_open_path: str,
+
+    pub find_open: bool,
+    pub replace_open: bool,
+    pub find_input: str,
+    pub replace_input: str,
+    pub match_case: bool,
+    pub find_focus: u64,      // 0 = find field, 1 = replace field
+    pub matches: Vec<doc.MatchHit>,
+    pub current_match: i64,
+
+    pub quick_open: bool,
+    pub quick_input: str,
+    pub quick_root: str,
+    pub folder_files: Vec<str>,
+    pub quick_items: Vec<str>,
+    pub quick_sel: u64,
+
+    // Selection & pointer
+    pub dragging_sel: bool,
+    pub last_click_ns: u64,
+    pub last_click_block: u64,
+    pub last_click_offset: u32,
+    pub click_count: u64,
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+    pub mouse_inside: bool,
+    pub hover_btn: u64,       // hovered button code for hover tint/animation
+    pub settings_enter_ns: u64,
+    pub quick_enter_ns: u64,
+    pub find_enter_ns: u64,
+    pub copied_block: i64,
+    pub copied_at_ns: u64,
+    pub table_scroll_x: Map<u64, f32>, // block index -> scroll x for wide tables
+    pub table_hover_row: i64,
+
+    // Caret blink & timing
+    pub last_edit_ns: u64,
+    pub last_save_ns: u64,
+    pub notice: str,
+    pub notice_at_ns: u64,
+    pub last_frame_ns: u64,
+    pub caret_blink_on: bool,
+    pub preedit: str,
+    pub preedit_cursor: u64,
+    pub ime_composing: bool,
+
+    // Images & external change detection
+    pub images: Map<u64, ImageSlot>,   // keyed by block index (standalone image blocks)
+    pub next_task_id: u64,
+    pub last_file_mtime: u64,
+    pub external_changed: bool,
+    pub last_mtime_check_ns: u64,
+    pub pending_anchor: str,
+
+    // Font cache for layout measurement
+    pub fonts_catalog: FontCatalog,
+    pub recent_files: Vec<str>,
+    pub max_content_h_cache: f32,
+    pub close_now: bool,
+    pub blink_phase: u64,
+    pub script_start_ns: u64,
+}
+
+pub const CONTENT_SIDE_PAD: f32 = 48.0
+
+pub struct FontCatalog {
+    pub body_names: Vec<str>,
+    pub mono_names: Vec<str>,
+    pub scanned: bool,
+}
+
+pub const HEADER_H: f32 = 40.0
+
+pub struct ImageSlot {
+    pub key: str,            // resolved path or URL
+    pub task_id: u64,
+    pub state: u64,          // 0 = not requested, 1 = loading, 2 = ready, 3 = failed
+    pub gpu_img: u64,
+    pub logical_w: f32,
+    pub logical_h: f32,
+    pub requested_at: u64,
+    pub loaded_at: u64,      // ns timestamp when became ready (for fade-in)
+}
+
+pub fn KIND_TABLE_CONST() -> u32 { doc.KIND_TABLE }
+
+pub const LINENUM_W: f32 = 56.0
+
+pub const MIN_CONTENT_W: f32 = 360.0
+
+pub const MODAL_ABOUT: u64 = 4u64
+
+pub const MODAL_EXTERNAL: u64 = 2u64
+
+pub const MODAL_NONE: u64 = 0u64
+
+pub const MODAL_SAVE_ERR: u64 = 3u64
+
+pub const MODAL_UNSAVED: u64 = 1u64
+
+pub const SIDEBAR_W: f32 = 240.0
+
+pub const STATUS_H: f32 = 26.0
+
+fn apply_preferred_fonts(a: App) needs { ffi.Native } {
+    let bf: [u8] = a.body_font
+    let mf: [u8] = a.code_font
+    ffi.Native.set_preferred_fonts(bf, mf)
+}
+
+pub fn body_size(a: App) -> f32 {
+    theme.get(a.theme_idx).size * a.font_scale
+}
+
+pub fn content_max_width(a: App, base_width: f32) -> f32 {
+    match a.width_mode {
+        0u64 => 640.0
+        2u64 => 940.0
+        _ => base_width
+    }
+}
+
+pub fn content_width(a: App) -> f32 {
+    let side = if a.sidebar_open { SIDEBAR_W } else { 0.0 }
+    let ln = if a.show_line_numbers { LINENUM_W } else { 0.0 }
+    let avail = a.win_w - side - ln - CONTENT_SIDE_PAD * 2.0
+    std.num.clamp(avail, MIN_CONTENT_W, content_max_width(a, theme.get(a.theme_idx).width))
+}
+
+pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) -> App needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    let t = theme.get(sess.theme_idx)
+    let lang: u64 = if sess.lang == 255u64 { ffi.Native.get_system_locale_lang() } else { sess.lang % 2u64 }
+
+    let path_to_open = cli_path.clone()
+    if path_to_open.is_empty() && !sess.last_path.is_empty() {
+        // Check exists via mtime
+        if ffi.Native.get_file_mtime(sess.last_path) > 0u64 { path_to_open = sess.last_path.clone() }
+    }
+
+    let d = doc.parse("", "welcome.md")
+    let notice_s: str = ""
+    if path_to_open.is_empty() {
+        // Built-in welcome/quickstart document: showcase all capabilities bilingually
+        d = doc.parse(welcome_markdown(lang), "quickstart.md")
+    } else {
+        d = doc.load(path_to_open)
+        notice_s = if d.format == doc.FMT_TXT { i18n.get(lang).status_opened_txt.clone() }
+            else if d.format == doc.FMT_YAML { i18n.get(lang).status_opened_yaml.clone() } else { "".clone() }
+        // restore saved scroll ratio if path == last_path
+    }
+
+    let s2 = sess.clone()
+    if sess.lang == 255u64 { s2.lang = lang }
+
+    let app = App {
+        win, win_w: if s2.win_w < 900.0 { 1280.0 } else { s2.win_w }, win_h: if s2.win_h < 640.0 { 820.0 } else { s2.win_h }, maximized: s2.maximized, focused: true,
+        session: s2.clone(), lang, theme_idx: s2.theme_idx, font_scale: s2.font_scale,
+        width_mode: s2.width_mode, sidebar_open: s2.sidebar_open, show_line_numbers: s2.show_line_numbers,
+        body_font: s2.body_font, code_font: s2.code_font, font_rev: 1u64, offline: s2.offline,
+        doc: d, path: path_to_open.clone(), editing: cli_edit, editor: editor.Editor.new(), doc_rev: 1u64,
+        cache: layout.new_cache(), temp_rich: 0u64,
+        scroll_spring: motion.Spring.new(0.0, 34.0), mode_pill_spring: motion.Spring.new(if cli_edit { 1.0 } else { 0.0 }, 38.0), viewport_y: 0.0, anim_scroll_to: -1.0,
+        theme_from_pal: t.pal, theme_to_pal: t.pal, theme_anim_start: 0u64, theme_anim_dur: 0u64,
+        pal: t.pal,
+        settings_open: false, about_open: false, modal: MODAL_NONE, pending_action: 0u64, pending_open_path: "",
+        find_open: false, replace_open: false, find_input: "".clone(), replace_input: "".clone(),
+        match_case: false, find_focus: 0u64, matches: [], current_match: -1i64,
+        quick_open: false, quick_input: "".clone(), quick_root: "".clone(), folder_files: [], quick_items: [], quick_sel: 0u64,
+        dragging_sel: false, last_click_ns: 0u64, last_click_block: u64.MAX, last_click_offset: 0u32, click_count: 0u64,
+        mouse_x: -1.0, mouse_y: -1.0, mouse_inside: false, hover_btn: 0u64,
+        settings_enter_ns: 0u64, quick_enter_ns: 0u64, find_enter_ns: 0u64,
+        copied_block: -1i64, copied_at_ns: 0u64,
+        table_scroll_x: Map.new<u64, f32>(), table_hover_row: -1i64,
+        last_edit_ns: 0u64, last_save_ns: 0u64, notice: notice_s, notice_at_ns: now_ns(), last_frame_ns: now_ns(),
+        caret_blink_on: true, preedit: "".clone(), preedit_cursor: 0u64, ime_composing: false,
+        images: Map.new<u64, ImageSlot>(), next_task_id: 1u64,
+        last_file_mtime: if path_to_open.is_empty() { 0u64 } else { ffi.Native.get_file_mtime(path_to_open) },
+        external_changed: false, last_mtime_check_ns: 0u64, pending_anchor: "".clone(),
+        fonts_catalog: FontCatalog { body_names: [], mono_names: [], scanned: false },
+        recent_files: [], max_content_h_cache: 0.0,
+        close_now: false, blink_phase: 0u64, script_start_ns: now_ns(),
+    }
+
+    apply_preferred_fonts(app)
+    if !app.path.is_empty() {
+        let target_y = (doc.total_height(app.doc, layout.BLOCK_GAP) - (app.win_h - HEADER_H - STATUS_H)).max(0.0) * app.session.scroll_ratio
+        app.scroll_spring.jump(target_y)
+        app.viewport_y = target_y
+    }
+    app
+}
+
+pub fn line_mult(a: App) -> f32 {
+    let t = theme.get(a.theme_idx)
+    t.line / (if t.id == 1u64 || t.id == 3u64 { 18.0 } else { 17.0 })
+}
+
+pub fn now_ns() -> u64 needs { ffi.Native } {
+    ffi.Native.now_ns()
+}
+
+fn welcome_markdown(lang: u64) -> str {
+    if lang == 0u64 {
+        "# 素读 · 像翻书一样读 Markdown\n\n> 打开一篇文档，然后忘掉界面。`Blood` 原生编译 · Direct2D / DirectWrite 渲染 · 无 Electron。\n\n---\n\n## 现在就能用的能力\n\n- **阅读与编辑一体**：点击右上角 **编辑** 或按 `Ctrl+E` 原位修改，`Ctrl+S` 原子保存。\n- **多种文本格式**：直接拖入或 `Ctrl+O` 打开 `.md`、`.markdown`、`.txt`、`.yaml`、`.yml`，支持 GBK / UTF-16 编码自动识别。\n- **侧边大纲与行号**：`Ctrl+B` 切换大纲；`Ctrl+Shift+L` 或设置面板开启/关闭**左侧行号**。\n- **网络图片自动显示**：支持 HTTPS 图片下载与本地磁盘缓存，可在设置里开启离线模式。\n- **中英双语界面**：设置面板一键切换 `中文 / English`（或按 `Alt+Shift+L`），默认跟随系统语言。\n\n## 表格与任务\n\n- [x] 原生 DirectWrite 富文本混排与 120Hz 弹簧滚动\n- [x] GFM 表格对齐与 HTML `colspan` / `rowspan` 合并单元格\n- [ ] 点击这一行左侧复选框，然后 `Ctrl+S` 保存\n\n| 指标 | 原版 Rust 版 | 本版（Blood） |\n| :--- | :---: | ---: |\n| 包体大小 | 12.12 MB | **~1 MB** |\n| 文档解析 (1 MB) | 10.88 ms | **~1.5 ms** |\n| 结构编辑复杂度 | O(N) 深拷贝 | **O(块大小) 局部替换** |\n\n```rust\n// 代码块右上角悬停可一键复制\npub fn hello_sudu() {\n    println!(\"Reading like a book.\");\n}\n```\n\n---\n\n按 `Ctrl+?` 或点击右上角 `?` 查看全部快捷键。\n"
+    } else {
+        "# Sudu · Read Markdown like a book\n\n> Open a document, then forget the interface. Compiled in **Blood** · Direct2D / DirectWrite · No Electron.\n\n---\n\n## What you can do right now\n\n- **Read & edit in place**: Click **Edit** or press `Ctrl+E`, save atomically with `Ctrl+S`.\n- **Multiple text formats**: Open `.md`, `.markdown`, `.txt`, `.yaml` and `.yml` files directly. UTF-8, UTF-16 and GBK auto-detected.\n- **Outline & line numbers**: `Ctrl+B` toggles the outline. `Ctrl+Shift+L` (or Settings) toggles the **line number gutter** on the left.\n- **Network images**: HTTPS images download in the background with local disk caching. Offline mode is one click away in Settings.\n- **Bilingual UI**: Switch `中文 / English` instantly in Settings or with `Alt+Shift+L`.\n\n## Tables & tasks\n\n- [x] Native DirectWrite rich text and spring-smoothed scrolling\n- [x] GFM tables and HTML `colspan` / `rowspan` merged cells\n- [ ] Click the checkbox on the left of this line, then press `Ctrl+S`\n\n| Metric | Rust edition | This edition (Blood) |\n| :--- | :---: | ---: |\n| Executable size | 12.12 MB | **~1 MB** |\n| Parse 1 MB | 10.88 ms | **~1.5 ms** |\n| Structural edit | O(N) deep clone | **Local block replace** |\n\n```rust\n// Hover the top-right corner of a code block to copy it\npub fn hello_sudu() {\n    println!(\"Reading like a book.\");\n}\n```\n\n---\n\nPress `Ctrl+?` or click `?` in the title bar for all shortcuts.\n"
+    }
+}

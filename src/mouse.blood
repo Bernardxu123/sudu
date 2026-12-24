@@ -1,0 +1,383 @@
+namespace mousectl
+
+fn abs_i64(v: i64) -> i64 { if v < 0i64 { -v } else { v } }
+
+pub fn ensure_caret_drag_scroll(mut a: app.App) needs { ffi.Native } {
+    let vp_top = app.HEADER_H
+    let vp_bot = app.HEADER_H + action.body_view_h(a)
+    let my = a.mouse_y
+    if my < vp_top + 32.0 {
+        let dist = std.num.max(vp_top + 32.0 - my, 0.0)
+        let v = std.num.min(2800.0, 400.0 + dist * 22.0) * 0.016
+        action.scroll_by_wheel(mut a, -v)
+    } else if my > vp_bot - 32.0 {
+        let dist = (my - (vp_bot - 32.0)).max(0.0)
+        let v = std.num.min(2800.0, 400.0 + dist * 22.0) * 0.016
+        action.scroll_by_wheel(mut a, v)
+    }
+}
+
+fn f32_abs(v: f32) -> f32 { if v < 0.0 { -v } else { v } }
+
+pub fn find_link_at_point(mut a: app.App, wx: f32, wy: f32) -> str needs { ffi.Native } {
+    let origin_x = action.content_origin_x(a)
+    let cw = app.content_width(a)
+    let local_x = wx - origin_x
+    let ly = (wy - app.HEADER_H) + a.viewport_y
+    if local_x < 0.0 || local_x > cw { return "" }
+    let bi = doc.block_at_y(a.doc, ly, layout.BLOCK_GAP)
+    if bi >= a.doc.blocks.len() { return "" }
+    let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
+    if bl.rich == 0u64 || bl.kind == doc.KIND_TABLE || bl.kind == doc.KIND_CODE { return "" }
+    let b = a.doc.blocks[bi]
+    let tx = bl.text_x + list_marker_offset(b)
+    let ty = bl.text_y
+    let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let off_u8 = ffi.Native.rich_hit_test(bl.rich, local_x - tx, ly - ty, mut rbuf)
+    // Walk runs accumulating lengths to find run containing byte offset
+    let pos: u64 = 0
+    for ri in 0..b.runs.len() {
+        let r = b.runs[ri]
+        let rl = r.text.len()
+        if off_u8 >= pos && off_u8 < pos + rl {
+            if (r.flags & 16u32) != 0u32 { return r.link.clone() }
+            return ""
+        }
+        pos += rl
+    }
+    ""
+}
+
+pub fn follow_link(mut a: app.App, link: str) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    let l = link.trim()
+    if l.is_empty() { return }
+    if l.starts_with("http://") || l.starts_with("https://") || l.starts_with("mailto:") {
+        ffi.Native.shell_open(a.win, l)
+        a.notice = l.clone()
+        a.notice_at_ns = app.now_ns()
+        return
+    }
+    if l.starts_with("#") {
+        let target_slug = doc.percent_decode(l[1..].clone())
+        for hi in 0..a.doc.headings.len() {
+            let h = a.doc.headings[hi]
+            if h.slug == target_slug || h.text == target_slug || h.slug.lower() == target_slug.lower() {
+                action.jump_to_block(mut a, h.block, false)
+                return
+            }
+        }
+        return
+    }
+    // Relative file link: split off anchor
+    let file_part = l.clone()
+    let anchor_part: str = ""
+    if l.contains("#") {
+        let fparts = l.split("#")
+        if fparts.len() >= 1 { file_part = fparts[0].clone() }
+        if fparts.len() >= 2 { anchor_part = fparts[1].clone() }
+    }
+    let base_dir = doc.path_dir(a.path)
+    let decoded_rel = doc.percent_decode(file_part)
+    let full_p: str = decoded_rel
+    if decoded_rel.len() < 3u64 || decoded_rel.byte(1) != ':' {
+        if !base_dir.is_empty() { full_p = "${base_dir}\\${decoded_rel}" }
+    }
+    if ffi.Native.get_file_mtime(full_p) == 0u64 {
+        a.notice = full_p.clone()
+        a.notice_at_ns = app.now_ns()
+        return
+    }
+    a.pending_anchor = doc.percent_decode(anchor_part)
+    // Safety fix vs original: check unsaved edits before following file links!
+    action.can_leave(mut a, 4u64, full_p)
+}
+
+pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi.Native } {
+    let origin_x = action.content_origin_x(a)
+    let cw = app.content_width(a)
+    let doc_local_y = (wy - app.HEADER_H) + a.viewport_y
+    let local_x = wx - origin_x
+    if doc_local_y < 0.0 { return editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 } }
+    let bi = doc.block_at_y(a.doc, doc_local_y, layout.BLOCK_GAP)
+    if bi >= a.doc.blocks.len() { bi = a.doc.blocks.len() - 1u64 }
+    // Materialize target block so DirectWrite layout exists for exact hit test
+    let is_caret_blk = a.editing && bi == a.editor.caret.block
+    let pre_text = if is_caret_blk { a.preedit.clone() } else { "".clone() }
+    let fs = app.body_size(a)
+    let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, fs, app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
+    let by = doc.block_y(a.doc, bi, layout.BLOCK_GAP)
+    let ly = doc_local_y - by
+
+    if bl.kind == doc.KIND_TABLE {
+        let hit_cell = layout.hit_cell_in_table(bl, local_x, ly, 0.0)
+        if hit_cell.0 && hit_cell.1.cell_index < u64.MAX {
+            let cg = hit_cell.1
+            let cell = a.doc.blocks[bi].cells[cg.cell_index]
+            let rel_x = local_x - (cg.x - (cg.text_x - cg.x)) + 0.0
+            let text_off_x = local_x - cg.text_x
+            let text_off_y = ly - cg.text_y
+            let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
+            let off_u8 = ffi.Native.rich_hit_test(cg.layout_h, text_off_x, text_off_y, mut rbuf)
+            return editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_u8.to_u32() }
+        }
+        return editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
+    }
+
+    if bl.kind == doc.KIND_RULE || bl.kind == doc.KIND_IMG {
+        return editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
+    }
+    let text_x_local = bl.text_x + list_marker_offset(a.doc.blocks[bi])
+    let text_y_local = bl.text_y
+    if bl.rich != 0u64 {
+        let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
+        let off_u8 = ffi.Native.rich_hit_test(bl.rich, local_x - text_x_local, ly - text_y_local, mut rbuf)
+        let clean = a.doc.blocks[bi].plain
+        let clamped = if off_u8 > clean.len() { clean.len() } else { off_u8 }
+        return editor.Pos { block: bi, cell: 0u32, offset: clamped.to_u32() }
+    }
+    editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
+}
+
+pub fn list_marker_offset(b: doc.Block) -> f32 {
+    if b.kind == doc.KIND_LI { 22.0 + b.level.to_f32() * 18.0 } else { 0.0 }
+}
+
+pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl: bool) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    a.mouse_x = x
+    a.mouse_y = y
+    let shift = (mods & 2u32) != 0u32
+
+    // Right button context menu simplified: show settings or copy code? Keep settings popover close / default action.
+    if button == 2u32 { return }
+
+    // Modal intercept
+    if a.modal != app.MODAL_NONE {
+        input.modal_click(mut a, x, y)
+        return
+    }
+
+    // Header buttons
+    let hb = input.header_btn_at(a, x, y)
+    if hb != input.BTN_NONE {
+        input.handle_button_click(mut a, hb)
+        return
+    }
+    // Title bar drag area (y < app.HEADER_H, not on buttons)
+    if y < app.HEADER_H {
+        // Check double click on title bar -> maximize/restore
+        let t = app.now_ns()
+        if dbl || (t - a.last_click_ns < 400_000_000u64 && f32_abs(x - a.last_click_block.to_f32()) < 6.0) {
+            ffi.Native.toggle_maximize(a.win)
+            a.last_click_ns = 0u64
+        } else {
+            ffi.Native.start_drag_move(a.win)
+            a.last_click_ns = t
+            a.last_click_block = x.to_u64()
+        }
+        return
+    }
+
+    // Settings popover
+    if a.settings_open {
+        input.settings_click(mut a, x, y)
+        return
+    }
+    // About overlay
+    if a.about_open {
+        a.about_open = false
+        return
+    }
+    // Quick Open overlay
+    if a.quick_open {
+        if !uiclick.quick_click(mut a, x, y) { a.quick_open = false }
+        return
+    }
+    // Find bar click handling (top-right below header)
+    if a.find_open {
+        if uiclick.find_click(mut a, x, y) { return }
+    }
+
+    // Edit toolbar (if editing and y in toolbar band)
+    if a.editing {
+        let tb_top = a.win_h - app.STATUS_H - 34.0
+        if y >= tb_top && y < a.win_h - app.STATUS_H {
+            uiclick.edit_toolbar_click(mut a, x, y)
+            return
+        }
+    }
+    // Status bar click -> nothing
+
+    // Sidebar click
+    if a.sidebar_open && x < app.SIDEBAR_W {
+        let first_row_y = app.HEADER_H + 44.0
+        if y >= first_row_y && a.doc.headings.len() > 0u64 {
+            let idx_f = (y - first_row_y) / 30.0
+            let idx: u64 = idx_f.to_u64()
+            if idx < a.doc.headings.len() {
+                let hb_idx = a.doc.headings[idx].block
+                action.jump_to_block(mut a, hb_idx, false)
+                if a.editing {
+                    a.editor.caret = editor.Pos { block: hb_idx, cell: 0u32, offset: 0u32 }
+                    a.editor.anchor = editor.clear_anchor(a.editor.caret)
+                }
+            }
+        }
+        return
+    }
+
+    // Body area: check code copy button, checkbox, task toggle, table wide scrollbar or text selection/caret placement
+    let origin_x = action.content_origin_x(a)
+    let cw = app.content_width(a)
+    let local_x = x - origin_x
+    let doc_y = (y - app.HEADER_H) + a.viewport_y
+    if doc_y < 0.0 { return }
+    let bi = doc.block_at_y(a.doc, doc_y, layout.BLOCK_GAP)
+    if bi >= a.doc.blocks.len() { return }
+    let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
+    let by = doc.block_y(a.doc, bi, layout.BLOCK_GAP)
+    let ly = doc_y - by
+    let b = a.doc.blocks[bi]
+
+    // Code copy button hit (top-right inside code block)
+    if b.kind == doc.KIND_CODE {
+        let bx = cw - 76.0
+        if input.hit_rect(local_x, ly, bx, 6.0, 68.0, 24.0) {
+            ffi.Native.clipboard_set(a.win, b.plain)
+            a.copied_block = bi.to_i64()
+            a.copied_at_ns = app.now_ns()
+            return
+        }
+    }
+
+    // Checkbox click: marker offset x in [-22..+4] when line-number gutter offsets
+    if b.kind == doc.KIND_LI && b.is_task {
+        let cb_x = -22.0
+        if input.hit_rect(local_x, ly, cb_x, 4.0, 24.0, 26.0) {
+            input.apply_edit_pair(mut a, editor.apply_checkbox_edit(a.editor, a.doc, bi))
+            a.last_edit_ns = app.now_ns()
+            return
+        }
+    }
+
+    if b.kind == doc.KIND_TABLE {
+        // Check cell click -> set caret in that cell (if editing, or double click to enter edit)
+        let hc = layout.hit_cell_in_table(bl, local_x, ly, 0.0)
+        if hc.0 && hc.1.cell_index < u64.MAX {
+            let cg = hc.1
+            let cell = b.cells[cg.cell_index]
+            let text_off_x = local_x - cg.text_x
+            let text_off_y = ly - cg.text_y
+            let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
+            let off_u8 = ffi.Native.rich_hit_test(cg.layout_h, text_off_x, text_off_y, mut rbuf)
+            let pos = editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_u8.to_u32() }
+            if a.editing {
+                if shift { a.editor.anchor = if a.editor.anchor.offset == u32.MAX { a.editor.caret } else { a.editor.anchor } }
+                else { a.editor.anchor = editor.clear_anchor(pos) }
+                a.editor.caret = pos
+                a.dragging_sel = true
+            } else {
+                // Read mode: link or cell text selection
+                start_read_selection(mut a, pos, shift)
+            }
+            return
+        }
+    }
+
+    let pos = hit_doc_point(mut a, x, y)
+
+    if a.editing {
+        if shift {
+            if a.editor.anchor.offset == u32.MAX { a.editor.anchor = a.editor.caret }
+            a.editor.caret = pos
+        } else {
+            a.editor.anchor = editor.clear_anchor(pos)
+            a.editor.caret = pos
+        }
+        a.dragging_sel = true
+        a.last_edit_ns = app.now_ns()
+        return
+    }
+
+    // Read mode: click link or start selection
+    let link = find_link_at_point(mut a, x, y)
+    if !link.is_empty() {
+        follow_link(mut a, link)
+        return
+    }
+    start_read_selection(mut a, pos, shift)
+}
+
+pub fn on_mouse_move(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    a.mouse_x = x
+    a.mouse_y = y
+    if a.dragging_sel {
+        // Extend selection continuously
+        let pos = hit_doc_point(mut a, x, y)
+        a.editor.caret = pos
+        ensure_caret_drag_scroll(mut a)
+        return
+    }
+}
+
+pub fn on_mouse_up(mut a: app.App) {
+    a.dragging_sel = false
+}
+
+fn start_read_selection(mut a: app.App, pos: editor.Pos, shift: bool) needs { ffi.Native } {
+    let now = app.now_ns()
+    // Detect double / triple click by time and proximity
+    let near = a.last_click_block == pos.block && abs_i64(a.last_click_offset.to_i64() - pos.offset.to_i64()) < 12i64
+    if now - a.last_click_ns < 420_000_000u64 && near {
+        a.click_count = if a.click_count >= 3u64 { 1u64 } else { a.click_count + 1u64 }
+    } else {
+        a.click_count = 1u64
+    }
+    a.last_click_ns = now
+    a.last_click_block = pos.block
+    a.last_click_offset = pos.offset
+
+    if a.click_count == 3u64 {
+        a.editor.anchor = editor.Pos { block: pos.block, cell: pos.cell, offset: 0u32 }
+        a.editor.caret = editor.Pos { block: pos.block, cell: pos.cell, offset: a.doc.blocks[pos.block].plain.len().to_u32() }
+        a.dragging_sel = false
+    } else if a.click_count == 2u64 {
+        let p = editor.Pos { block: pos.block, cell: pos.cell, offset: word_bounds_approx(a.doc.blocks[pos.block].plain, pos.offset).0.to_u32() }
+        let e = editor.Pos { block: pos.block, cell: pos.cell, offset: word_bounds_approx(a.doc.blocks[pos.block].plain, pos.offset).1.to_u32() }
+        a.editor.anchor = p
+        a.editor.caret = e
+        a.dragging_sel = true
+    } else {
+        if shift {
+            if a.editor.anchor.offset == u32.MAX { a.editor.anchor = a.editor.caret }
+            a.editor.caret = pos
+        } else {
+            a.editor.anchor = editor.clear_anchor(pos)
+            a.editor.caret = pos
+        }
+        a.dragging_sel = true
+    }
+}
+
+fn word_bounds_approx(txt: str, at: u32) -> (u64, u64) {
+    let b: [u8] = txt
+    let p = std.num.min(at.to_u64(), b.len())
+    if p == b.len() && p > 0 { p -= 1u64 }
+    if p >= b.len() { return (0u64, 0u64) }
+    let is_w = (b[p] >= 48u8 && b[p] <= 57u8) || (b[p] >= 65u8 && b[p] <= 90u8) || (b[p] >= 97u8 && b[p] <= 122u8) || b[p] == 95u8 || b[p] >= 128u8
+    let s = p
+    while s > 0u64 {
+        let prev = editor.prev_cluster(txt, s)
+        let pc = b[prev]
+        let pw = (pc >= 48u8 && pc <= 57u8) || (pc >= 65u8 && pc <= 90u8) || (pc >= 97u8 && pc <= 122u8) || pc == 95u8 || pc >= 128u8
+        if pw != is_w { break }
+        s = prev
+    }
+    let e = p
+    while e < b.len() {
+        let nc = b[e]
+        let nw = (nc >= 48u8 && nc <= 57u8) || (nc >= 65u8 && nc <= 90u8) || (nc >= 97u8 && nc <= 122u8) || nc == 95u8 || nc >= 128u8
+        if nw != is_w { break }
+        e = editor.next_cluster(txt, e)
+    }
+    (s, e)
+}

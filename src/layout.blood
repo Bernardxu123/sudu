@@ -1,0 +1,509 @@
+namespace layout
+
+pub const BLOCK_GAP: f32 = 10.0
+
+pub struct BlockLayout {
+    pub rev_key: u64,
+    pub width_q: u32,
+    pub size_q: u32,
+    pub font_rev: u64,
+    pub editing: bool,
+    pub kind: u32,
+    pub rich: u64,
+    pub height: f32,
+    pub text_x: f32,
+    pub text_y: f32,
+    pub cells_geo: Vec<CellGeo>,
+    pub row_ys: Vec<f32>,
+    pub row_hs: Vec<f32>,
+    pub col_xs: Vec<f32>,
+    pub total_table_w: f32,
+    pub table_body_h: f32,
+}
+
+pub struct Cache {
+    pub entries: Map<u64, BlockLayout>,
+}
+
+pub struct CellGeo {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub text_x: f32,
+    pub text_y: f32,
+    pub layout_h: u64,
+    pub cell_index: u64,
+    pub row: u32,
+    pub col: u32,
+}
+
+pub fn allocate_columns(pref_w: [f32], header_w: [f32], viewport_w: f32, font_size: f32) -> Vec<f32> {
+    let cols = pref_w.len()
+    let out: Vec<f32> = []
+    for i in 0..cols { out.push(pref_w[i]) }
+    if cols == 0 { return out }
+    let avail = std.num.max(viewport_w, 240.0)
+    let budget = std.num.max(avail - (cols.to_f32() + 1.0), 60.0)
+    let sum_pref: f32 = 0.0
+    for i in 0..cols { sum_pref += out[i] }
+    if sum_pref <= budget { return out }
+
+    let min_w: Vec<f32> = []
+    let sum_min: f32 = 0.0
+    let base_floor = std.num.clamp(font_size * 5.2, 72.0, 118.0)
+    for c in 0..cols {
+        let hw = if c < header_w.len() { header_w[c] } else { 0.0 }
+        let hdr_min = std.num.min(hw, base_floor * 1.25)
+        let floor = std.num.max(base_floor, hdr_min)
+        let m = std.num.min(out[c], floor)
+        min_w.push(m)
+        sum_min += m
+    }
+
+    if sum_min <= budget {
+        for i in 0..cols { out[i] = min_w[i] }
+        let rem = budget - sum_min
+        for _round in 0..cols {
+            if rem <= 0.1 { break }
+            let hungry: u64 = 0u64
+            for c in 0..cols { if out[c] + 0.1 < pref_w[c] { hungry += 1u64 } }
+            if hungry == 0 { break }
+            let share = rem / hungry.to_f32()
+            let used: f32 = 0.0
+            for c in 0..cols {
+                if out[c] + 0.1 < pref_w[c] {
+                    let add = std.num.min(share, pref_w[c] - out[c])
+                    out[c] += add
+                    used += add
+                }
+            }
+            rem -= used
+            if used < 0.05 { break }
+        }
+        return out
+    }
+    let cap = std.num.clamp(avail * 0.44, 220.0, 340.0)
+    for c in 0..cols {
+        out[c] = std.num.clamp(pref_w[c], min_w[c], cap)
+    }
+    out
+}
+
+pub fn clear_cache(mut c: Cache) needs { ffi.Native } {
+    let keys = c.entries.keys_view()
+    let ks: Vec<u64> = []
+    for i in 0..keys.len() { ks.push(keys[i]) }
+    for i in 0..ks.len() {
+        let k = ks[i]
+        if c.entries.get_view(k) is .Some(v) {
+            release_entry(v)
+        }
+    }
+    c.entries.clear()
+}
+
+pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_size: f32, line_mult: f32, win: u64, font_rev: u64, editing_block: bool, caret_in_plain: u32, preedit_text: str, pal_t: theme.Palette, lang: u64) -> BlockLayout needs { ffi.Native } {
+    let b = d.blocks[bi]
+    let bid = b.id
+    let wq: u32 = (content_w * 2.0).to_u32()
+    let sq: u32 = (base_size * 10.0).to_u32()
+
+    let cached_opt: Option<BlockLayout> = match c.entries.get_view(bid) {
+        .Some(v) => .Some(v.to_owned())
+        .None => .None
+    }
+    if cached_opt is .Some(cached_v) {
+        let preedit_same = (cached_v.editing == editing_block)
+        if cached_v.rev_key == b.content_rev && cached_v.width_q == wq && cached_v.size_q == sq && cached_v.font_rev == font_rev && preedit_same {
+            if editing_block && preedit_text.len() == 0u64 {
+                if d.blocks[bi].height_px != cached_v.height && cached_v.height > 1.0 {
+                    doc.set_block_height(mut d, bi, cached_v.height)
+                }
+                return cached_v
+            }
+        }
+        invalidate_block(mut c, bid)
+    }
+
+    let bl = BlockLayout {
+        rev_key: b.content_rev, width_q: wq, size_q: sq, font_rev: font_rev,
+        editing: editing_block, kind: b.kind, rich: 0u64,
+        height: 36.0, text_x: 0.0, text_y: 4.0, cells_geo: [],
+        row_ys: [], row_hs: [], col_xs: [], total_table_w: content_w, table_body_h: 0.0,
+    }
+
+    if b.kind == doc.KIND_RULE {
+        bl.height = 22.0
+        doc.set_block_height(mut d, bi, bl.height)
+        c.entries.insert(bid, bl.clone())
+        return bl
+    }
+    if b.kind == doc.KIND_IMG {
+        let cap_h: f32 = if b.img_alt.is_empty() { 8.0 } else { 34.0 }
+        bl.height = 280.0 + cap_h
+        doc.set_block_height(mut d, bi, bl.height)
+        c.entries.insert(bid, bl.clone())
+        return bl
+    }
+    if b.kind == doc.KIND_TABLE {
+        materialize_table(mut bl, b, content_w, base_size, win, lang, pal_t)
+        doc.set_block_height(mut d, bi, bl.height)
+        c.entries.insert(bid, bl.clone())
+        return bl
+    }
+
+    let fs = if d.format != doc.FMT_MD { base_size * 0.94 } else { font_size_for_block(base_size, b.kind, b.level) }
+    let font_kind: u32 = if b.kind == doc.KIND_CODE || d.format != doc.FMT_MD { 1u32 } else { 0u32 }
+    let lh = std.num.max(fs * line_mult, fs * 1.35)
+    bl.text_x = if b.kind == doc.KIND_LI { 22.0 + b.level.to_f32() * 18.0 } else { 0.0 }
+    let text_max_w = std.num.max(content_w - bl.text_x, 80.0)
+
+    let text_runs = runs_to_clone(b.runs)
+    let plain_use = b.plain.clone()
+    if editing_block && !preedit_text.is_empty() {
+        let ins_at = std.num.min(caret_in_plain.to_u64(), b.plain.len())
+        plain_use = "${b.plain[0..ins_at]}${preedit_text}${b.plain[ins_at..]}"
+        text_runs = []
+        if ins_at > 0 { text_runs.push(doc.Run { text: b.plain[0..ins_at].clone(), flags: 0, link: "" }) }
+        text_runs.push(doc.Run { text: preedit_text.clone(), flags: 32u32, link: "" })
+        if ins_at < b.plain.len() { text_runs.push(doc.Run { text: b.plain[ins_at..].clone(), flags: 0, link: "" }) }
+    }
+
+    let pair = runs_to_dw_spans(text_runs, plain_use)
+    let dw_spans = pair.0
+    let draw_txt = pair.1
+    if draw_txt.is_empty() {
+        draw_txt = " ".clone()
+        dw_spans = []
+    }
+    let h = ffi.Native.rich_create(draw_txt, dw_spans, text_max_w, fs, lh, 0u32, font_kind, 0u64, lang.to_u32())
+        ffi.Native.rich_set_palette(h, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
+    bl.rich = h
+    let text_h = ffi.Native.rich_height(h)
+    let pad_v: f32 = 4.0
+    if b.kind == doc.KIND_CODE { pad_v = 14.0 }
+    if b.kind == doc.KIND_H { pad_v = 8.0 }
+    bl.height = std.num.max(text_h + pad_v * 2.0, 26.0)
+    bl.text_y = pad_v
+    if b.kind == doc.KIND_TABLE { bl.text_x = 0.0 }
+
+    doc.set_block_height(mut d, bi, bl.height)
+    c.entries.insert(bid, bl.clone())
+    bl
+}
+
+fn estimate_block_height(b: doc.Block, width: f32) -> f32 {
+    let inner = std.num.max(width - 40.0, 200.0)
+    let cpl = std.num.max(inner / 13.0, 8.0)
+    let txt_len: u64 = b.plain.len()
+    if b.kind == doc.KIND_TABLE {
+        txt_len = 0u64
+        for i in 0..b.cells.len() { txt_len += b.cells[i].plain.len() }
+    }
+    match b.kind {
+        doc.KIND_H => 56.0 + level_size_delta(b.level)
+        doc.KIND_RULE => 22.0
+        doc.KIND_CODE => (txt_len.to_f32() / (cpl * 1.15)).max(1.0) * 28.0 + 38.0
+        doc.KIND_TABLE => std.num.max(b.rows.to_f32(), 1.0) * 44.0 + 20.0
+        doc.KIND_IMG => 340.0
+        _ => (txt_len.to_f32() / cpl).max(1.0) * 31.0 + 6.0
+    }
+}
+
+pub fn font_size_for_block(base_size: f32, kind: u32, level: u32) -> f32 {
+    if kind != doc.KIND_H { return base_size }
+    match level {
+        1u32 => base_size * 1.85
+        2u32 => base_size * 1.45
+        3u32 => base_size * 1.25
+        _ => base_size * 1.12
+    }
+}
+
+pub fn hit_cell_in_table(bl: BlockLayout, local_x: f32, local_y: f32, scroll_x: f32) -> (bool, CellGeo) {
+    let empty_geo = CellGeo { x: 0.0, y: 0.0, w: 0.0, h: 0.0, text_x: 0.0, text_y: 0.0, layout_h: 0u64, cell_index: u64.MAX, row: 0u32, col: 0u32 }
+    let cx = local_x + scroll_x
+    let cy = local_y
+    if cx < 0.0 || cy < 0.0 || cy > bl.table_body_h { return (false, empty_geo) }
+    for i in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[i]
+        if cx >= cg.x && cx <= cg.x + cg.w && cy >= cg.y && cy <= cg.y + cg.h {
+            return (true, cg)
+        }
+    }
+    let best = 0u64
+    let best_d: f32 = 1e30
+    for i in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[i]
+        let dx = cx - (cg.x + cg.w * 0.5)
+        let dy = cy - (cg.y + cg.h * 0.5)
+        let d = dx * dx + dy * dy
+        if d < best_d { best_d = d; best = i }
+    }
+    (true, bl.cells_geo[best])
+}
+
+pub fn invalidate_block(mut c: Cache, id: u64) needs { ffi.Native } {
+    if c.entries.get_view(id) is .Some(v) {
+        let owned = v.to_owned()
+        release_entry(owned)
+    }
+    let _rm = c.entries.remove(id)
+}
+
+pub fn invalidate_width_or_font(mut c: Cache, d_in: doc.Doc, width: f32) -> doc.Doc needs { ffi.Native } {
+    let d2 = d_in.clone()
+    let keys = c.entries.keys_view()
+    let ks: Vec<u64> = []
+    for i in 0..keys.len() { ks.push(keys[i]) }
+    for i in 0..ks.len() {
+        if c.entries.get_view(ks[i]) is .Some(v) {
+            release_entry(v)
+        }
+    }
+    c.entries.clear()
+    for bi in 0..d2.blocks.len() {
+        doc.set_block_height(mut d2, bi, estimate_block_height(d2.blocks[bi], width))
+    }
+    doc.rebuild_heights_fen(mut d2)
+    d2
+}
+
+fn level_size_delta(lv: u32) -> f32 {
+    match lv {
+        1u32 => 26.0
+        2u32 => 14.0
+        3u32 => 6.0
+        _ => 2.0
+    }
+}
+
+fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_size: f32, win: u64, lang: u64, pal_t: theme.Palette) needs { ffi.Native } {
+    let cols = std.num.max(b.cols, 1u32).to_u64()
+    let rows = std.num.max(b.rows, 1u32).to_u64()
+    let fs = base_size * 0.92
+    let lh = std.num.max(fs * 1.62, 22.0)
+    let pad_x = std.num.clamp(fs * 0.75, 10.0, 15.0)
+    let pad_y = std.num.clamp(fs * 0.5, 7.0, 11.0)
+    let min_row_h = std.num.max(lh + pad_y * 2.0, 34.0)
+
+    let grid_cell: Vec<u64> = []
+    for _i in 0..(rows * cols) { grid_cell.push(u64.MAX) }
+
+    let pref_w: Vec<f32> = []
+    let hdr_w: Vec<f32> = []
+    for _c in 0..cols { pref_w.push(40.0); hdr_w.push(40.0) }
+
+    let cell_layouts: Vec<u64> = []
+    let natural_w: Vec<f32> = []
+    for ci in 0..b.cells.len() {
+        let cell = b.cells[ci]
+        let pair = runs_to_dw_spans(cell.runs, cell.plain)
+        let txt = if pair.1.is_empty() { " ".clone() } else { pair.1.clone() }
+        let spans_use: Vec<ffi.TextSpan> = if pair.1.is_empty() { [] } else { pair.0 }
+        let lh_handle = ffi.Native.rich_create(txt, spans_use, 100000.0, fs, lh, 0u32, 0u32, 0u64, lang.to_u32())
+        ffi.Native.rich_set_palette(lh_handle, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
+        let cw = ffi.Native.rich_width(lh_handle) + pad_x * 2.0 + 2.0
+        cell_layouts.push(lh_handle)
+        natural_w.push(cw)
+        let r0 = cell.row.to_u64()
+        let c0 = cell.col.to_u64()
+        for dr in 0..cell.rowspan.to_u64() {
+            if r0 + dr >= rows { break }
+            for dc in 0..cell.colspan.to_u64() {
+                if c0 + dc >= cols { break }
+                let gi = (r0 + dr) * cols + (c0 + dc)
+                if grid_cell[gi] == u64.MAX { grid_cell[gi] = ci }
+            }
+        }
+        if cell.colspan <= 1u32 && cell.col.to_u64() < cols {
+            let cc = cell.col.to_u64()
+            pref_w[cc] = std.num.max(pref_w[cc], cw)
+            if cell.header { hdr_w[cc] = std.num.max(hdr_w[cc], cw) }
+        }
+    }
+
+    for ci in 0..b.cells.len() {
+        let cell = b.cells[ci]
+        if cell.colspan > 1u32 {
+            let cur: f32 = 0.0
+            for dc in 0..cell.colspan.to_u64() {
+                let cc = cell.col.to_u64() + dc
+                if cc < cols { cur += pref_w[cc] }
+            }
+            cur += (cell.colspan.to_f32() - 1.0)
+            if natural_w[ci] > cur {
+                let extra = (natural_w[ci] - cur) / cell.colspan.to_f32()
+                for dc in 0..cell.colspan.to_u64() {
+                    let cc = cell.col.to_u64() + dc
+                    if cc < cols { pref_w[cc] += extra }
+                }
+            }
+        }
+    }
+
+    let col_widths = allocate_columns(pref_w, hdr_w, content_w, fs)
+    let cx: f32 = 1.0
+    for c in 0..cols {
+        bl.col_xs.push(cx)
+        cx += col_widths[c] + 1.0
+    }
+    bl.total_table_w = cx
+    let is_wide = bl.total_table_w > content_w + 1.0
+
+    let final_cells: Vec<u64> = []
+    let cell_h_list: Vec<f32> = []
+    for ci in 0..b.cells.len() {
+        let cell = b.cells[ci]
+        let box_w = span_w(col_widths, cell.col, cell.colspan)
+        let inner_w = std.num.max(box_w - pad_x * 2.0, 16.0)
+        let pair = runs_to_dw_spans(cell.runs, cell.plain)
+        let txt = if pair.1.is_empty() { " ".clone() } else { pair.1 }
+        let lh2 = ffi.Native.rich_create(txt, pair.0, inner_w, fs, lh, 0u32, 0u32, 0u64, lang.to_u32())
+        ffi.Native.rich_release(cell_layouts[ci])
+        let ch = ffi.Native.rich_height(lh2)
+        ffi.Native.rich_set_palette(lh2, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
+        final_cells.push(lh2)
+        cell_h_list.push(ch)
+    }
+
+    let row_heights: Vec<f32> = []
+    for _r in 0..rows { row_heights.push(min_row_h) }
+    for ci in 0..b.cells.len() {
+        let cell = b.cells[ci]
+        if cell.rowspan == 1u32 && cell.row.to_u64() < rows {
+            let need = cell_h_list[ci] + pad_y * 2.0
+            if need > row_heights[cell.row.to_u64()] { row_heights[cell.row.to_u64()] = std.f32.ceil(need) }
+        }
+    }
+    for ci in 0..b.cells.len() {
+        let cell = b.cells[ci]
+        if cell.rowspan > 1u32 {
+            let cur: f32 = 0.0
+            for dr in 0..cell.rowspan.to_u64() {
+                let rr = cell.row.to_u64() + dr
+                if rr < rows { cur += row_heights[rr] }
+            }
+            cur += cell.rowspan.to_f32() - 1.0
+            let need = cell_h_list[ci] + pad_y * 2.0
+            if need > cur {
+                let extra = (need - cur) / cell.rowspan.to_f32()
+                for dr in 0..cell.rowspan.to_u64() {
+                    let rr = cell.row.to_u64() + dr
+                    if rr < rows { row_heights[rr] += extra }
+                }
+            }
+        }
+    }
+
+    let ry: f32 = 1.0
+    for r in 0..rows {
+        bl.row_ys.push(ry)
+        bl.row_hs.push(row_heights[r])
+        ry += row_heights[r] + 1.0
+    }
+    bl.table_body_h = ry
+
+    for r in 0..rows {
+        for c in 0..cols {
+            let ci_u64 = grid_cell[r * cols + c]
+            if ci_u64 == u64.MAX { continue }
+            let ci = ci_u64
+            let cell = b.cells[ci]
+            if cell.row.to_u64() != r || cell.col.to_u64() != c { continue }
+            let bw = span_w(col_widths, cell.col, cell.colspan)
+            let bh: f32 = 0.0
+            for dr in 0..cell.rowspan.to_u64() {
+                let rr = r + dr
+                if rr < rows { bh += row_heights[rr] }
+            }
+            bh += (cell.rowspan.to_f32() - 1.0)
+            let inner_w = std.num.max(bw - pad_x * 2.0, 16.0)
+            let ch = cell_h_list[ci]
+            let tx = bl.col_xs[c] + pad_x
+            let align_v: u32 = if cell.align != 0u32 { cell.align } else { if c.to_u32() < b.cols { b.alignments[c] } else { 0u32 } }
+            if align_v == 2u32 { tx = bl.col_xs[c] + (bw - inner_w) * 0.5 }
+            else if align_v == 3u32 { tx = bl.col_xs[c] + bw - pad_x - inner_w }
+            let cy = bl.row_ys[r]
+            let ty = cy + pad_y
+            if cell.header || cell.rowspan > 1u32 {
+                ty = cy + (bh - ch) * 0.5
+            }
+            bl.cells_geo.push(CellGeo {
+                x: bl.col_xs[c], y: cy, w: bw, h: bh,
+                text_x: tx, text_y: ty, layout_h: final_cells[ci],
+                cell_index: ci, row: cell.row, col: cell.col,
+            })
+        }
+    }
+    bl.height = bl.table_body_h + if is_wide { 26.0 } else { 10.0 }
+}
+
+pub fn measure_text_h(win: u64, text: str, max_w: f32, size: f32, font_kind: u32, weight: u32) -> f32 needs { ffi.Native } {
+    let hbuf: Vec<f32> = [0.0]
+    ffi.Native.measure_text(win, text, max_w, size, font_kind, weight, mut hbuf)
+    hbuf[0]
+}
+
+pub fn measure_text_w(win: u64, text: str, size: f32, font_kind: u32, weight: u32) -> f32 needs { ffi.Native } {
+    if text.is_empty() { return 0.0 }
+    let hbuf: Vec<f32> = [0.0]
+    ffi.Native.measure_text(win, text, 100000.0, size, font_kind, weight, mut hbuf).to_f32()
+}
+
+pub fn new_cache() -> Cache {
+    Cache { entries: Map.new<u64, BlockLayout>() }
+}
+
+fn release_entry(e: BlockLayout) needs { ffi.Native } {
+    if e.rich != 0u64 {
+        ffi.Native.rich_release(e.rich)
+    }
+    for i in 0..e.cells_geo.len() {
+        let cg = e.cells_geo[i]
+        if cg.layout_h != 0u64 { ffi.Native.rich_release(cg.layout_h) }
+    }
+}
+
+fn runs_to_clone(r: [doc.Run]) -> Vec<doc.Run> {
+    let out: Vec<doc.Run> = []
+    for i in 0..r.len() { out.push(r[i].clone()) }
+    out
+}
+
+fn runs_to_dw_spans(runs: [doc.Run], plain: str) -> (Vec<ffi.TextSpan>, str) {
+    let spans: Vec<ffi.TextSpan> = []
+    let joined: str = ""
+    for i in 0..runs.len() {
+        let r = runs[i]
+        let st = joined.len().to_u32()
+        joined.push(r.text)
+        let en = joined.len().to_u32()
+        if en <= st { continue }
+        let f = r.flags
+        let role: u32 = 0u32
+        if (f & 16u32) != 0u32 { role = 1u32 }
+        if (f & 4u32) != 0u32 { role = 2u32 }
+        if (f & 64u32) != 0u32 { role = 3u32 }
+        if (f & 256u32) != 0u32 { role = 4u32 }
+        if (f & 512u32) != 0u32 { role = 5u32 }
+        if (f & 128u32) != 0u32 { role = 1u32 }
+        if (f & 32u32) != 0u32 { role = 1u32 }
+        spans.push(ffi.TextSpan {
+            start: st, end: en,
+            flags: f & 0x3Fu32,
+            align: 0u32, color: role, mono_font: 0u32,
+        })
+    }
+    (spans, joined)
+}
+
+fn span_w(widths: [f32], col: u32, cs: u32) -> f32 {
+    let s: f32 = 0.0
+    for dc in 0..cs.to_u64() {
+        let cc = col.to_u64() + dc
+        if cc < widths.len() { s += widths[cc] }
+    }
+    s + (cs.to_f32() - 1.0)
+}

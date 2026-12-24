@@ -1,0 +1,391 @@
+namespace action
+
+fn abs_f32(v: f32) -> f32 { if v < 0.0 { -v } else { v } }
+
+pub fn body_view_h(a: app.App) -> f32 { std.num.max(80.0, a.win_h - app.HEADER_H - app.STATUS_H - (if a.editing { 34.0 } else { 0.0 })) }
+
+pub fn body_view_top() -> f32 { app.HEADER_H }
+
+pub fn can_leave(mut a: app.App, next_action: u64, next_path: str) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.editor.dirty {
+        a.modal = app.MODAL_UNSAVED
+        a.pending_action = next_action
+        a.pending_open_path = next_path.clone()
+    } else {
+        execute_leave_action(mut a, next_action, next_path)
+    }
+}
+
+pub fn clamp_scroll_target(mut a: app.App, target: f32) {
+    let total_h = doc.total_height(a.doc, layout.BLOCK_GAP)
+    let vp_h = body_view_h(a)
+    let max_y = std.num.max(0.0, total_h - vp_h)
+    let t = std.num.clamp(target, 0.0, max_y)
+    a.scroll_spring.retarget(t)
+}
+
+pub fn close_find(mut a: app.App) {
+    a.find_open = false
+    a.replace_open = false
+    a.matches = []
+    a.current_match = -1i64
+    a.doc_rev += 1u64
+}
+
+pub fn content_origin_x(a: app.App) -> f32 {
+    let side = if a.sidebar_open { app.SIDEBAR_W } else { 0.0 }
+    let ln = if a.show_line_numbers { app.LINENUM_W } else { 0.0 }
+    let avail_center = a.win_w - side - ln
+    let cw = app.content_width(a)
+    side + ln + (avail_center - cw) * 0.5
+}
+
+pub fn current_scroll_ratio(a: app.App) -> f32 {
+    let total_h = doc.total_height(a.doc, layout.BLOCK_GAP)
+    let vp_h = std.num.max(100.0, a.win_h - app.HEADER_H - app.STATUS_H)
+    let max_s = std.num.max(0.0, total_h - vp_h)
+    if max_s <= 0.0 { return 0.0 }
+    std.num.clamp(a.scroll_spring.target / max_s, 0.0, 1.0)
+}
+
+pub fn execute_leave_action(mut a: app.App, action: u64, pth: str) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    match action {
+        1u64 => { persist(mut a); ffi.Native.close_window(a.win) }
+        2u64 => {
+            let outb = Vec.with_capacity<u8>(4096)
+            for _i in 0..4096u64 { outb.push(0u8) }
+            let n = ffi.Native.open_dialog(a.win, mut outb)
+            if n > 0u32 {
+                let picked = std.text.from_utf8_lossy(outb[..n.to_u64()])
+                load_path_internal(mut a, picked)
+            }
+        }
+        3u64 => {
+            let outb = Vec.with_capacity<u8>(4096)
+            for _i in 0..4096u64 { outb.push(0u8) }
+            let n = ffi.Native.open_folder_dialog(a.win, mut outb)
+            if n > 0u32 {
+                let folder = std.text.from_utf8_lossy(outb[..n.to_u64()])
+                open_folder_internal(mut a, folder)
+            }
+        }
+        4u64 => {
+            if !pth.is_empty() { load_path_internal(mut a, pth) }
+        }
+        5u64 => {
+            if !a.path.is_empty() { let cp = a.path.clone()
+                load_path_internal(mut a, cp) }
+            a.notice = i18n.get(a.lang).notice_reloaded.clone()
+            a.notice_at_ns = app.now_ns()
+        }
+        6u64 => {
+            set_editing(mut a, false)
+        }
+        7u64 => {
+            // Keep my edits (external conflict): just dismiss modal and re-check later
+            a.external_changed = false
+        }
+        _ => {}
+    }
+}
+
+pub fn find_step(mut a: app.App, forward: bool) needs { ffi.Native } {
+    if a.matches.len() == 0u64 { return }
+    let n = a.matches.len().to_i64()
+    let idx = a.current_match
+    if idx < 0i64 { idx = 0i64 }
+    else {
+        if forward { idx += 1i64 } else { idx -= 1i64 }
+        if idx >= n { idx = 0i64 }
+        if idx < 0i64 { idx = n - 1i64 }
+    }
+    a.current_match = idx
+    let m = a.matches[idx.to_u64()]
+    jump_to_block(mut a, m.block, true)
+}
+
+pub fn jump_to_block(mut a: app.App, bi: u64, center: bool) needs { ffi.Native } {
+    if bi >= a.doc.blocks.len() { return }
+    let y = doc.block_y(a.doc, bi, layout.BLOCK_GAP) + app.HEADER_H
+    let dest = doc.block_y(a.doc, bi, layout.BLOCK_GAP) - if center { body_view_h(a) * 0.3 } else { 14.0 }
+    scroll_to_y(mut a, dest, true)
+}
+
+pub fn load_path_internal(mut a: app.App, p: str) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if p.is_empty() { return }
+    let d = doc.load(p)
+    layout.clear_cache(mut a.cache)
+    a.doc = d
+    a.path = p.clone()
+    a.doc.path = p.clone()
+    a.editor = editor.Editor.new()
+    a.editing = false
+    a.settings_open = false
+    a.quick_open = false
+    a.about_open = false
+    a.external_changed = false
+    a.preedit = "".clone()
+    close_find(mut a)
+    a.images.clear()
+    a.table_scroll_x.clear()
+    a.last_file_mtime = ffi.Native.get_file_mtime(p)
+    a.notice = if a.doc.format == doc.FMT_TXT { i18n.get(a.lang).status_opened_txt.clone() }
+        else if a.doc.format == doc.FMT_YAML { i18n.get(a.lang).status_opened_yaml.clone() }
+        else { "".clone() }
+    a.notice_at_ns = app.now_ns()
+
+    // Record recent
+    let found = false
+    for i in 0..a.recent_files.len() { if a.recent_files[i] == p { found = true } }
+    if !found {
+        a.recent_files.insert(0u64, p.clone()) catch { std.NotFound { .. } => {} }
+        if a.recent_files.len() > 30u64 { a.recent_files.truncate(30u64) }
+    }
+    a.scroll_spring.jump(0.0)
+    a.viewport_y = 0.0
+    a.doc_rev += 1u64
+    persist(mut a)
+}
+
+pub fn open_find(mut a: app.App, with_replace: bool) needs { ffi.Native } {
+    a.find_open = true
+    a.replace_open = with_replace || (a.find_open && a.replace_open)
+    a.find_focus = 0u64
+    a.settings_open = false
+    a.quick_open = false
+    a.find_enter_ns = app.now_ns()
+    if !a.find_input.is_empty() { recompute_matches(mut a) }
+}
+
+pub fn open_folder_internal(mut a: app.App, folder: str) needs { ffi.Native } {
+    a.quick_root = folder.clone()
+    a.folder_files = scan_dir_docs(folder)
+    a.quick_input = "".clone()
+    a.quick_items = a.folder_files.clone()
+    a.quick_sel = 0u64
+    a.quick_open = true
+    a.settings_open = false
+    a.find_open = false
+    a.quick_enter_ns = app.now_ns()
+}
+
+pub fn persist(mut a: app.App) needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Env.var("SUDU_NO_SESSION") is .Some(_) { return }
+    a.session.scroll_ratio = current_scroll_ratio(a)
+    a.session.theme_idx = a.theme_idx
+    a.session.font_scale = a.font_scale
+    a.session.width_mode = a.width_mode
+    a.session.sidebar_open = a.sidebar_open
+    a.session.body_font = a.body_font.clone()
+    a.session.code_font = a.code_font.clone()
+    a.session.win_w = a.win_w
+    a.session.win_h = a.win_h
+    a.session.maximized = a.maximized
+    a.session.lang = a.lang
+    a.session.show_line_numbers = a.show_line_numbers
+    a.session.auto_save = a.session.auto_save
+    a.session.offline = a.offline
+    if !a.path.is_empty() { a.session.last_path = a.path.clone() }
+    session.save(a.session)
+}
+
+pub fn recompute_matches(mut a: app.App) {
+    let prev_count = a.matches.len()
+    a.matches = doc.find_matches(a.doc, a.find_input, a.match_case, 5000u64)
+    if a.matches.len() == 0u64 {
+        a.current_match = -1i64
+    } else {
+        if a.current_match < 0i64 || a.current_match.to_u64() >= a.matches.len() {
+            a.current_match = 0i64
+        }
+    }
+    a.doc_rev += 1u64
+}
+
+pub fn relayout_keep_ratio(mut a: app.App) needs { ffi.Native } {
+    let ratio = current_scroll_ratio(a)
+    a.cache = layout.new_cache()
+    let new_total = doc.total_height(a.doc, layout.BLOCK_GAP)
+    let vp_h = std.num.max(100.0, a.win_h - app.HEADER_H - app.STATUS_H)
+    let target = std.num.max(0.0, new_total - vp_h) * ratio
+    a.scroll_spring.jump(target)
+    a.viewport_y = target
+    a.doc_rev += 1u64
+}
+
+pub fn save_current(mut a: app.App) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.path.is_empty() || a.doc.path == "quickstart.md" {
+        let name_buf = Vec.with_capacity<u8>(16)
+        
+        // Use default filename
+        let def = "untitled.md"
+        let outb = Vec.with_capacity<u8>(4096)
+        for _i in 0..4096u64 { outb.push(0u8) }
+        let n = ffi.Native.save_dialog(a.win, def, mut outb)
+        if n == 0u32 { return false }
+        a.path = std.text.from_utf8_lossy(outb[..n.to_u64()])
+        a.doc.path = a.path.clone()
+        a.doc.format = doc.detect_format(a.path)
+        // If user saved a txt/yaml as that format, keep format according to extension
+        if a.doc.format != doc.FMT_MD {
+            let serialized_lines = doc.serialize(a.doc)
+            a.doc = doc.parse(serialized_lines, a.path)
+        }
+    }
+    let text_out = doc.serialize(a.doc)
+    let ok = write_atomic_utf8(a.path, text_out)
+    if !ok {
+        a.modal = app.MODAL_SAVE_ERR
+        return false
+    }
+    // Clear dirty flags on blocks and update source baseline for untouched-block verbatim preservation
+    for i in 0..a.doc.blocks.len() { a.doc.blocks[i].edited = false }
+    a.doc.source = text_out.clone()
+    a.editor.dirty = false
+    a.external_changed = false
+    a.last_file_mtime = ffi.Native.get_file_mtime(a.path)
+    a.last_save_ns = app.now_ns()
+    a.notice = i18n.get(a.lang).notice_saved.clone()
+    a.notice_at_ns = app.now_ns()
+    // If file format changed to txt/yaml, re-parse cleanly
+    if a.doc.format != doc.FMT_MD {
+        let newd = doc.parse(text_out.clone(), a.path)
+        a.doc = newd
+        a.doc_rev += 1u64
+    }
+    persist(mut a)
+    true
+}
+
+pub fn scan_dir_docs(root: str) -> Vec<str> needs { ffi.Native } {
+    let cap: u64 = 1024u64 * 1024u64
+    let buf = Vec.with_capacity<u8>(cap)
+    for _i in 0..cap { buf.push(0u8) }
+    ffi.Native.scan_folder_md(root, mut buf)
+    let text = std.text.from_utf8_lossy(buf)
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let t = lines[i].trim()
+        if !t.is_empty() { out.push(t.clone()) }
+    }
+    out
+}
+
+pub fn scroll_by_wheel(mut a: app.App, delta_px: f32) needs { ffi.Native } {
+    let sys_anim = ffi.Native.query_anim_pref() != 0u64
+    a.anim_scroll_to = -1.0
+    if !sys_anim {
+        let t = a.scroll_spring.target + delta_px
+        a.scroll_spring.jump(t)
+        clamp_scroll_target(mut a, t)
+        a.scroll_spring.jump(a.scroll_spring.target)
+        a.viewport_y = a.scroll_spring.x
+    } else {
+        // Accumulate on target with mild cap to prevent runaway
+        let cur_target = a.scroll_spring.target
+        let accum = std.num.clamp(cur_target, a.viewport_y - 1600.0, a.viewport_y + 1600.0) + delta_px
+        clamp_scroll_target(mut a, accum)
+    }
+}
+
+pub fn scroll_to_y(mut a: app.App, y: f32, animate: bool) needs { ffi.Native } {
+    let total_h = doc.total_height(a.doc, layout.BLOCK_GAP)
+    let vp_h = body_view_h(a)
+    let max_y = std.num.max(0.0, total_h - vp_h)
+    let ty = std.num.clamp(y, 0.0, max_y)
+    let sys_anim = ffi.Native.query_anim_pref() != 0u64
+    if !animate || !sys_anim || abs_f32(ty - a.viewport_y) < 120.0 || abs_f32(ty - a.viewport_y) > 4000.0 {
+        a.scroll_spring.jump(ty)
+        a.viewport_y = ty
+        a.anim_scroll_to = -1.0
+    } else {
+        // Smooth spring transition for medium distance jumps
+        clamp_scroll_target(mut a, ty)
+        a.anim_scroll_to = -1.0
+    }
+}
+
+pub fn set_editing(mut a: app.App, on: bool) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if on == a.editing { return }
+    if !on && a.editor.dirty {
+        // Auto-save on exiting edit mode when auto_save enabled, else prompt
+        if a.session.auto_save {
+            if save_current(mut a) {
+                a.editing = false
+                a.preedit = "".clone()
+                return
+            }
+        } else {
+            a.modal = app.MODAL_UNSAVED
+            a.pending_action = 6u64
+            return
+        }
+    }
+    a.editing = on
+    a.settings_open = false
+    a.quick_open = false
+    a.about_open = false
+    a.preedit = "".clone()
+    if on && a.editor.caret.block >= a.doc.blocks.len() {
+        a.editor.caret = editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+    }
+    a.doc_rev += 1u64
+}
+
+pub fn set_theme(mut a: app.App, idx_in: u64) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    let idx = idx_in % 5u64
+    let old_t = theme.get(a.theme_idx)
+    a.theme_from_pal = a.pal.clone()
+    a.theme_to_pal = theme.get(idx).pal
+    let sys_anim = ffi.Native.query_anim_pref() != 0u64
+    a.theme_anim_dur = if sys_anim { 180_000_000u64 } else { 1u64 }
+    a.theme_anim_start = app.now_ns()
+    a.theme_idx = idx
+    if !old_t.dark && theme.get(idx).dark { ffi.Native.set_dark_mode(a.win, 1u32) }
+    else if old_t.dark && !theme.get(idx).dark { ffi.Native.set_dark_mode(a.win, 0u32) }
+    // Only reflow if typography (font size / line height / width) actually changed
+    let new_t = theme.get(idx)
+    if abs_f32(old_t.size - new_t.size) > 0.01 || abs_f32(old_t.line - new_t.line) > 0.01 || abs_f32(old_t.width - new_t.width) > 0.01 {
+        relayout_keep_ratio(mut a)
+    }
+    persist(mut a)
+    a.doc_rev += 1u64
+}
+
+pub fn toggle_lang(mut a: app.App) needs { std.sys.Fs, std.sys.Env } {
+    a.lang = (a.lang + 1u64) % 2u64
+    persist(mut a)
+}
+
+pub fn update_quick_filter(mut a: app.App) {
+    let q = a.quick_input.lower()
+    let items: Vec<str> = []
+    // Search folder files first, plus recent files matching if no folder opened
+    if a.folder_files.len() > 0u64 {
+        for i in 0..a.folder_files.len() {
+            if items.len() >= 200u64 { break }
+            let f = a.folder_files[i].lower()
+            if q.is_empty() || f.contains(q) { items.push(a.folder_files[i].clone()) }
+        }
+    }
+    if items.len() < 40u64 {
+        for i in 0..a.recent_files.len() {
+            let rf = a.recent_files[i]
+            let exists = false
+            for j in 0..items.len() { if items[j] == rf { exists = true; break } }
+            if exists { continue }
+            if q.is_empty() || rf.lower().contains(q) {
+                if items.len() < 200u64 { items.push(rf.clone()) }
+            }
+        }
+    }
+    a.quick_items = items
+    if a.quick_sel >= a.quick_items.len() { a.quick_sel = 0u64 }
+}
+
+fn write_atomic_utf8(path: str, s: str) -> bool needs { ffi.Native } {
+    if path.is_empty() { return false }
+    let b: [u8] = s
+    ffi.Native.write_file_atomic(path, b) != 0u32
+}

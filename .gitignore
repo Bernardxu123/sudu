@@ -1,0 +1,6 @@
+.blood/
+target/
+sudu.exe
+sudu_test.exe
+shots/
+*.tmp

@@ -1,0 +1,170 @@
+namespace testdrv
+
+pub fn autosave_tick(mut a: app.App, t_now: u64) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.editing && a.editor.dirty && a.session.auto_save && !a.path.is_empty() {
+        if a.last_edit_ns > 0u64 && t_now - a.last_edit_ns > 1_500_000_000u64 && t_now - a.last_save_ns > 1_200_000_000u64 {
+            action.save_current(mut a)
+            return true
+        }
+    }
+    false
+}
+
+pub fn external_tick(mut a: app.App, t_now: u64) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if t_now - a.last_mtime_check_ns < 1_000_000_000u64 { return false }
+    a.last_mtime_check_ns = t_now
+    if a.path.is_empty() || a.path == "quickstart.md" { return false }
+    let mt = ffi.Native.get_file_mtime(a.path)
+    if mt > 0u64 && a.last_file_mtime > 0u64 && mt != a.last_file_mtime {
+        a.last_file_mtime = mt
+        if a.editor.dirty {
+            if a.modal == app.MODAL_NONE {
+                a.modal = app.MODAL_EXTERNAL
+                a.external_changed = true
+                return true
+            }
+        } else {
+            let saved_y = a.viewport_y
+            let cur_p2 = a.path.clone()
+            action.load_path_internal(mut a, cur_p2)
+            a.scroll_spring.jump(saved_y)
+            a.viewport_y = saved_y
+            a.notice = i18n.get(a.lang).notice_reloaded.clone()
+            a.notice_at_ns = app.now_ns()
+            return true
+        }
+    }
+    false
+}
+
+pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    match ev.kind {
+        2u32 => {
+            // SEV_CLOSE from OS or custom close button path
+            input.request_close(mut a)
+            if a.modal == app.MODAL_NONE && !a.close_now {
+                // request_close already closed window if clean
+                a.close_now = true
+            }
+            return true
+        }
+        3u32 => {
+            a.win_w = ev.x.to_f32().max(320.0)
+            a.win_h = ev.y.to_f32().max(240.0)
+            a.maximized = ffi.Native.is_maximized(a.win) != 0u64
+            action.relayout_keep_ratio(mut a)
+            return true
+        }
+        15u32 => {
+            a.focused = ev.a != 0u32
+            if !a.focused && a.editor.dirty && a.session.auto_save { action.save_current(mut a) }
+            return true
+        }
+        5u32 => {
+            // Special global Escape to close custom modal etc handled inside process_key
+            input.process_key(mut a, ev.button, ev.mods, 0u32)
+            return true
+        }
+        6u32 => {
+            if ev.a >= 32u32 { input.process_key(mut a, 0u32, ev.mods, ev.a) }
+            return true
+        }
+        7u32 | 11u32 => {
+            mousectl.on_mouse_down(mut a, ev.button, ev.x.to_f32(), ev.y.to_f32(), ev.mods, ev.kind == 11u32)
+            return true
+        }
+        8u32 => { mousectl.on_mouse_up(mut a); return true }
+        9u32 => {
+            mousectl.on_mouse_move(mut a, ev.x.to_f32(), ev.y.to_f32())
+            // Update table hover row for subtle row highlight
+            a.table_hover_row = -1i64
+            return true
+        }
+        10u32 => {
+            let dy_units = ev.wheel.to_f32() / 100.0
+            let shift = (ev.mods & 2u32) != 0u32
+            if shift {
+                // Horizontal scroll of hovered wide table (or fallback vertical)
+                let origin_x = action.content_origin_x(a)
+                let cw = app.content_width(a)
+                let doc_y = (ev.y.to_f32() - app.HEADER_H) + a.viewport_y
+                let scrolled_tbl = false
+                if doc_y >= 0.0 {
+                    let bi = doc.block_at_y(a.doc, doc_y, layout.BLOCK_GAP)
+                    if bi < a.doc.blocks.len() && a.doc.blocks[bi].kind == doc.KIND_TABLE {
+                        let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
+                        if bl.total_table_w > cw {
+                            let prev_sx = a.table_scroll_x.get(bi) catch { std.NotFound { .. } => 0.0 }
+                            let nsx = std.num.clamp(prev_sx - dy_units * 60.0, 0.0, bl.total_table_w - cw)
+                            a.table_scroll_x.insert(bi, nsx)
+                            scrolled_tbl = true
+                        }
+                    }
+                }
+                if !scrolled_tbl { action.scroll_by_wheel(mut a, -dy_units * 96.0) }
+            } else {
+                action.scroll_by_wheel(mut a, -dy_units * 96.0)
+            }
+            return true
+        }
+        12u32 => {
+            // Right click: open settings popover at click
+            a.settings_open = !a.settings_open
+            a.settings_enter_ns = app.now_ns()
+            return true
+        }
+        16u32 => {
+            let tb = Vec.with_capacity<u8>(4096u64)
+            for _i in 0..4096u64 { tb.push(0u8) }
+            let n = ffi.Native.event_text_copy(a.win, ev.a, mut tb)
+            if n > 0u64 {
+                let dropped = std.text.from_utf8_lossy(tb[..n]).clone()
+                // Directories dropped -> open folder; files -> open file
+                if dropped.ends_with(".md") || dropped.ends_with(".markdown") || dropped.ends_with(".txt") || dropped.ends_with(".yaml") || dropped.ends_with(".yml") {
+                    action.can_leave(mut a, 4u64, dropped)
+                }
+            }
+            return true
+        }
+        17u32 => {
+            img.complete_image_task(mut a, ev.a.to_u64())
+            return true
+        }
+        18u32 => {
+            let tb = Vec.with_capacity<u8>(4096u64)
+            for _i in 0..4096u64 { tb.push(0u8) }
+            let n = ffi.Native.event_text_copy(a.win, ev.a, mut tb)
+            if n > 0u64 && a.editing {
+                let s = std.text.from_utf8_lossy(tb[..n])
+                input.apply_edit_pair(mut a, editor.insert_text(a.editor, a.doc, s))
+                a.last_edit_ns = app.now_ns()
+                a.preedit = "".clone()
+            }
+            return true
+        }
+        19u32 => {
+            let tb = Vec.with_capacity<u8>(4096u64)
+            for _i in 0..4096u64 { tb.push(0u8) }
+            let n = ffi.Native.event_text_copy(a.win, ev.a, mut tb)
+            a.preedit = std.text.from_utf8_lossy(tb[..n])
+            a.preedit_cursor = ev.extra.to_u64()
+            return true
+        }
+        20u32 => { a.preedit = "".clone(); return true }
+        _ => {}
+    }
+    false
+}
+
+pub fn persist_saved_session(mut a: app.App) needs { std.sys.Fs, std.sys.Env } {
+    action.persist(mut a)
+}
+
+pub fn save_shot(a: app.App, dir: str, name: str) needs { ffi.Native, std.sys.Stdio } {
+    if dir.is_empty() { return }
+    let a_copy = a.clone()
+    let path = "${dir}\\${name}"
+    viewo.draw_frame_with_capture(mut a_copy, path)
+}
+
+pub fn windows_destroyed(a: app.App) -> bool { a.close_now }

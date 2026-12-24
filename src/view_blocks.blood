@@ -1,0 +1,311 @@
+namespace viewb
+
+fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: layout.BlockLayout) needs { ffi.Native } {
+    let pal = a.pal
+    let b = a.doc.blocks[bi]
+
+    // Selection range for this block (plain text offsets; 0..u64.MAX when spanning across)
+    let sel_s: u64 = u64.MAX
+    let sel_e: u64 = u64.MAX
+    let has_sel = false
+    if editor.has_selection(a.editor) {
+        let r = editor.sel_range(a.editor)
+        if b.kind != doc.KIND_TABLE && bi >= r.a.block && bi <= r.b.block {
+            let s0 = if bi == r.a.block { r.a.offset.to_u64() } else { 0u64 }
+            let e0 = if bi == r.b.block { r.b.offset.to_u64() } else { b.plain.len() }
+            sel_s = s0
+            sel_e = std.num.min(e0, b.plain.len())
+            has_sel = sel_e > sel_s || (bi > r.a.block && bi < r.b.block)
+        }
+    }
+
+    // Search highlight flag for current match in this block
+    let has_hits = a.find_open && a.matches.len() > 0u64
+
+    match b.kind {
+        doc.KIND_RULE => {
+            ffi.Native.fill_rect(a.win, ox, sy + bl.height * 0.5 - 0.5, cw, 1.0, pal.border_strong)
+            return
+        }
+        doc.KIND_IMG => {
+            img.draw_image_block(mut a, bi, ox, sy, cw, bl.height, pal, a.lang)
+            return
+        }
+        doc.KIND_TABLE => {
+            draw_table_block(mut a, bi, ox, sy, cw, bl)
+            return
+        }
+        _ => {}
+    }
+
+    // Code block card background (Tone UI: flat surface, 1px subtle border, no shadow)
+    if b.kind == doc.KIND_CODE {
+        rrb(a.win, ox - 6.0, sy, cw + 12.0, bl.height - 4.0, 8.0, pal.bg_code)
+        ffi.Native.stroke_round_rect(a.win, ox - 6.0, sy, cw + 12.0, bl.height - 4.0, 8.0, pal.border_subtle, 1.0)
+        // Language tag top-left subtle
+        if !b.lang.is_empty() {
+            txtb(a.win, b.lang, ox + 10.0, sy + 4.0, 160.0, 11.0, pal.text_muted, 1u32, 400u32, 0u32, 1u32)
+        }
+    } else if b.kind == doc.KIND_QUOTE {
+        // Quote left accent bar + subtle quote tint
+        rrb(a.win, ox - 10.0, sy, cw + 14.0, bl.height - 2.0, 4.0, theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.65))
+        rrb(a.win, ox - 10.0, sy + 2.0, 3.0, bl.height - 6.0, 1.5, pal.accent)
+    } else if a.editing && bi == a.editor.caret.block {
+        // Active edit block: very subtle left indicator cue
+        rrb(a.win, ox - 12.0, sy + 2.0, 2.0, bl.height - 6.0, 1.0, theme.rgba(0x80, 0x86, 0x90, 0.4))
+        // Heading '#' hint on active heading edit block
+        if b.kind == doc.KIND_H {
+            txtb(a.win, "#", ox - 24.0, sy + bl.text_y, 16.0, app.body_size(a), pal.text_muted, 0u32, 400u32, 0u32, 0u32)
+        }
+    }
+
+    // List markers and checkboxes
+    let tx_off = bl.text_x
+    if b.kind == doc.KIND_LI {
+        let indent = b.level.to_f32() * 18.0
+        let m_x = ox + indent
+        if b.is_task {
+            let box_x = m_x + 2.0
+            let box_y = sy + bl.text_y + 5.0
+            rrb(a.win, box_x, box_y, 15.0, 15.0, 4.0, if b.checked { pal.accent } else { pal.bg_surface })
+            ffi.Native.stroke_round_rect(a.win, box_x, box_y, 15.0, 15.0, 4.0, if b.checked { pal.accent } else { pal.border_strong }, 1.2)
+            if b.checked {
+                view.icon(a.win, 17u32, box_x - 0.5, box_y - 1.0, 16.0, theme.rgb(0xFF, 0xFF, 0xFF))
+            }
+            tx_off = 26.0 + indent
+        } else if b.list_ordered && b.bullet != 0u32 {
+            txtb(a.win, "${b.list_num}.", m_x - 2.0, sy + bl.text_y, 24.0, app.body_size(a), pal.accent, 1u32, 600u32, 2u32, 0u32)
+            tx_off = 28.0 + indent
+        } else if b.bullet != 0u32 {
+            ffi.Native.draw_circle(a.win, m_x + 7.0, sy + bl.text_y + app.body_size(a) * 0.52, if b.level == 0u32 { 3.0 } else { 2.5 }, if b.level == 0u32 { pal.accent } else { pal.text_secondary })
+            tx_off = 24.0 + indent
+        }
+    }
+    let final_tx = bl.text_x
+    if b.kind == doc.KIND_LI {
+        let indent = b.level.to_f32() * 18.0
+        if b.is_task { final_tx = 26.0 + indent }
+        else if b.list_ordered && b.bullet != 0u32 { final_tx = 28.0 + indent }
+        else if b.bullet != 0u32 { final_tx = 24.0 + indent }
+    }
+    let text_x_final = ox + final_tx
+    let text_y_final = sy + bl.text_y
+
+    // Search highlight backgrounds (under text)
+    if has_hits {
+        draw_search_highlights_for_block(mut a, bi, text_x_final, text_y_final, b, bl.rich, pal)
+    }
+
+    // Selection background (under text)
+    if has_sel && sel_s < sel_e && bl.rich != 0u64 {
+        ffi.Native.draw_rich_bg_range(a.win, bl.rich, text_x_final, text_y_final, sel_s, sel_e, pal.selection, 2.5)
+    }
+
+    if bl.rich != 0u64 {
+        ffi.Native.draw_rich(a.win, bl.rich, text_x_final, text_y_final, 1.0)
+    }
+
+    if a.editing && bi == a.editor.caret.block {
+        if bl.rich != 0u64 {
+            let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+            let caret_byte = a.editor.caret.offset.to_u64()
+            if a.temp_rich != 0u64 {
+                caret_byte = std.num.min(caret_byte + a.preedit.len(), (b.plain.len() + a.preedit.len()))
+                ffi.Native.rich_caret_rect(a.temp_rich, caret_byte, 0u32, mut rbuf)
+            } else {
+                ffi.Native.rich_caret_rect(bl.rich, caret_byte, 0u32, mut rbuf)
+            }
+            let cx = text_x_final + rbuf[0]
+            let cy = text_y_final + rbuf[1]
+            let ch_h = std.num.max(rbuf[3], 16.0)
+            let now = app.now_ns()
+            let show_caret = (now - a.last_edit_ns) < 650_000_000u64 || ((now / 530_000_000u64) % 2u64) == 0u64 || a.preedit.len() > 0u64
+            if show_caret {
+                rrb(a.win, cx, cy, 1.8, ch_h, 1.0, pal.accent)
+            }
+            ffi.Native.ime_set_cursor(a.win, cx, cy, ch_h)
+        }
+    }
+
+    if b.kind == doc.KIND_CODE {
+        let is_hovered_blk = a.mouse_x >= ox - 6.0 && a.mouse_x <= ox + cw + 6.0 && a.mouse_y >= sy && a.mouse_y <= sy + bl.height
+        let is_copied = a.copied_block.to_u64() == bi && (app.now_ns() - a.copied_at_ns) < 1_530_000_000u64
+        if is_hovered_blk || is_copied {
+            let bx = ox + cw - 76.0
+            let by = sy + 6.0
+            let hovered_btn = a.mouse_x >= bx && a.mouse_x <= bx + 68.0 && a.mouse_y >= by && a.mouse_y <= by + 24.0
+            rrb(a.win, bx, by, 68.0, 24.0, 6.0, if hovered_btn { pal.bg_hover } else { pal.bg_surface })
+            ffi.Native.stroke_round_rect(a.win, bx, by, 68.0, 24.0, 6.0, if hovered_btn { pal.border_strong } else { pal.border_subtle }, 1.0)
+            if is_copied {
+                view.icon(a.win, 17u32, bx + 8.0, by + 5.0, 14.0, pal.accent)
+                txtb(a.win, i18n.get(a.lang).copied, bx + 25.0, by, 40.0, 11.5, pal.accent, 0u32, 400u32, 0u32, 1u32)
+            } else {
+                view.icon(a.win, 16u32, bx + 8.0, by + 5.0, 14.0, pal.text_secondary)
+                txtb(a.win, i18n.get(a.lang).copy, bx + 25.0, by, 40.0, 11.5, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+            }
+        }
+    }
+}
+
+fn draw_search_highlights_for_block(mut a: app.App, bi: u64, tx: f32, ty: f32, b: doc.Block, rich: u64, pal: theme.Palette) needs { ffi.Native } {
+    // For small number of matches (<=5000) iterate with binary-search style skip via block comparison
+    // Build per-block span index lazily? With max 5000, linear filter per visible block (~20 blocks) would be 100k iterations.
+    // Use binary search on block indices since matches are sorted by block ascending!
+    let n = a.matches.len()
+    if n == 0 { return }
+    let lo: u64 = 0u64
+    let hi: u64 = n
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if a.matches[mid].block < bi { lo = mid + 1u64 } else { hi = mid }
+    }
+    let k = lo
+    let cur_rects: Vec<ffi.RectF> = []
+    while k < n && a.matches[k].block == bi {
+        let m = a.matches[k]
+        // Only highlight non-table or matching text runs; for table blocks highlight within matching cell (handled in table draw)
+        if b.kind != doc.KIND_TABLE && rich != 0u64 {
+            let col = if k.to_i64() == a.current_match { pal.highlight_current } else { pal.highlight }
+            ffi.Native.draw_rich_bg_range(a.win, rich, tx, ty, m.start.to_u64(), m.end.to_u64(), col, 2.0)
+        }
+        k += 1u64
+    }
+}
+
+fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: layout.BlockLayout) needs { ffi.Native } {
+    let pal = a.pal
+    let b = a.doc.blocks[bi]
+    // Clip table drawing to content width (horizontal scroll for wide tables via Shift+wheel)
+    let scroll_x: f32 = 0.0
+    if bl.total_table_w > cw {
+        scroll_x = a.table_scroll_x.get(bi) catch { std.NotFound { .. } => 0.0 }
+        let max_sx = std.num.max(bl.total_table_w - cw, 0.0)
+        scroll_x = std.num.clamp(scroll_x, 0.0, max_sx)
+    }
+    let origin_tx = ox - scroll_x
+    ffi.Native.push_clip(a.win, ox - 2.0, sy, cw + 4.0, bl.height)
+
+    let local_vis_top = std.num.max(0.0, a.viewport_y - (sy - app.HEADER_H) - 20.0)
+    let local_vis_bot = (a.viewport_y + action.body_view_h(a)) - (sy - app.HEADER_H) + 20.0
+
+    // Row backgrounds (only visible rows!)
+    for ri in 0..bl.row_ys.len() {
+        let ry = bl.row_ys[ri]
+        let rh = bl.row_hs[ri]
+        if ry + rh < local_vis_top || ry > local_vis_bot { continue }
+        let bg_col = pal.bg_canvas
+        if b.cells.len() > 0u64 && first_cell_is_header(bl, ri) { bg_col = theme.mix_rgba(pal.bg_canvas, pal.bg_sidebar, 0.85) }
+        else if ri % 2u64 == 1u64 { bg_col = theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.45) }
+        // Hover row highlight (subtle)
+        if a.table_hover_row.to_u64() == ri && a.mouse_x >= ox && a.mouse_x <= ox + cw && a.mouse_y >= sy && a.mouse_y <= sy + bl.table_body_h {
+            bg_col = pal.bg_hover
+        }
+        ffi.Native.fill_rect(a.win, origin_tx, sy + ry, bl.total_table_w, rh, bg_col)
+    }
+
+    // Search highlight on cells for current block matches
+    let n_matches = a.matches.len()
+    if a.find_open && n_matches > 0u64 && b.kind == doc.KIND_TABLE {
+        for ci in 0..bl.cells_geo.len() {
+            let cg = bl.cells_geo[ci]
+            if cg.y + cg.h < local_vis_top || cg.y > local_vis_bot { continue }
+            for mi in 0..std.num.min(n_matches, 5000u64) {
+                let m = a.matches[mi]
+                if m.block == bi && m.cell.to_u64() == cg.cell_index {
+                    let col = if mi.to_i64() == a.current_match { pal.highlight_current } else { pal.highlight }
+                    ffi.Native.draw_rich_bg_range(a.win, cg.layout_h, origin_tx + cg.text_x, sy + cg.text_y, m.start.to_u64(), m.end.to_u64(), col, 2.0)
+                }
+            }
+        }
+    }
+
+    // Selection highlight on active table cell in edit mode
+    if a.editing && bi == a.editor.caret.block {
+        for ci in 0..bl.cells_geo.len() {
+            let cg = bl.cells_geo[ci]
+            if cg.cell_index.to_u32() == a.editor.caret.cell {
+                if a.editor.anchor.offset == u32.MAX {
+                    // active cell subtle border highlight
+                    ffi.Native.stroke_rect(a.win, origin_tx + cg.x, sy + cg.y, cg.w, cg.h, theme.mix_rgba(pal.accent, pal.bg_canvas, 0.35), 1.5)
+                }
+            }
+        }
+    }
+
+    // Draw cell text layouts
+    for ci in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[ci]
+        if cg.y + cg.h < local_vis_top || cg.y > local_vis_bot { continue }
+        if cg.layout_h != 0u64 {
+            ffi.Native.draw_rich(a.win, cg.layout_h, origin_tx + cg.text_x, sy + cg.text_y, 1.0)
+        }
+    }
+
+    // Grid lines (1px crisp hairlines, drawn over backgrounds)
+    let line_col = pal.border_strong
+    // Horizontal lines from row_ys boundaries
+    for ri in 0..bl.row_ys.len() + 1u64 {
+        let hy: f32 = 0.0
+        if ri < bl.row_ys.len() { hy = bl.row_ys[ri] } else { hy = bl.row_ys[bl.row_ys.len() - 1u64] + bl.row_hs[bl.row_hs.len() - 1u64] + 1.0 }
+        if hy < local_vis_top - 2.0 || hy > local_vis_bot + 2.0 { continue }
+        ffi.Native.fill_rect(a.win, origin_tx, sy + hy - 0.5, bl.total_table_w, 1.0, line_col)
+    }
+    // Vertical lines from column x positions
+    for cxi in 0..bl.col_xs.len() {
+        let vx = bl.col_xs[cxi]
+        if origin_tx + vx < ox - 20.0 || origin_tx + vx > ox + cw + 20.0 { continue }
+        ffi.Native.fill_rect(a.win, origin_tx + vx - 0.5, sy, 1.0, bl.table_body_h, line_col)
+    }
+    let right_edge = origin_tx + bl.total_table_w
+    if right_edge >= ox - 20.0 && right_edge <= ox + cw + 20.0 {
+        ffi.Native.fill_rect(a.win, right_edge - 0.5, sy, 1.0, bl.table_body_h, line_col)
+    }
+
+    ffi.Native.pop_clip(a.win)
+
+    // Horizontal scrollbar bar for wide tables
+    if bl.total_table_w > cw + 1.0 {
+        let track_y = sy + bl.height - 12.0
+        rrb(a.win, ox, track_y, cw, 4.0, 2.0, pal.bg_code)
+        let thumb_w = std.num.max(cw / bl.total_table_w * cw, 32.0)
+        let max_sx = std.num.max(bl.total_table_w - cw, 1.0)
+        let frac = scroll_x / max_sx
+        let tx = ox + (cw - thumb_w) * frac
+        rrb(a.win, tx, track_y, thumb_w, 4.0, 2.0, pal.border_strong)
+    }
+
+    // Caret inside active table cell in edit mode
+    if a.editing && bi == a.editor.caret.block {
+        for ci in 0..bl.cells_geo.len() {
+            let cg = bl.cells_geo[ci]
+            if cg.cell_index.to_u32() == a.editor.caret.cell && cg.layout_h != 0u64 {
+                let cell_plain_len = if cg.cell_index < b.cells.len() { b.cells[cg.cell_index].plain.len() } else { 0u64 }
+                let off = std.num.min(a.editor.caret.offset.to_u64(), cell_plain_len)
+                let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+                ffi.Native.rich_caret_rect(cg.layout_h, off, 0u32, mut rbuf)
+                let cx = origin_tx + cg.text_x + rbuf[0]
+                let cy = sy + cg.text_y + rbuf[1]
+                let show_caret = (app.now_ns() - a.last_edit_ns) < 650_000_000u64 || ((app.now_ns() / 530_000_000u64) % 2u64) == 0u64
+                if show_caret { rrb(a.win, cx, cy, 1.8, std.num.max(rbuf[3], 16.0), 1.0, pal.accent) }
+            }
+        }
+    }
+}
+
+fn first_cell_is_header(bl: layout.BlockLayout, row_idx: u64) -> bool {
+    for i in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[i]
+        if cg.row.to_u64() == row_idx {
+            return cg.y == bl.row_ys[row_idx]
+        }
+    }
+    row_idx == 0u64
+}
+
+fn rrb(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) needs { ffi.Native } {
+    if w > 0.0 && h > 0.0 { ffi.Native.fill_round_rect(win, x, y, w, h, r, col) }
+}
+
+fn txtb(win: u64, s: str, x: f32, y: f32, w: f32, size: f32, col: u32, fk: u32, weight: u32, align: u32, vc: u32) needs { ffi.Native } {
+    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, fk, weight, align, vc) }
+}

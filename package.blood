@@ -1,0 +1,100 @@
+Package {
+    name: "sudu"
+    entry: "sudu.main"
+
+    ffi: Ffi {
+        symbols: [
+            "sudu_*",
+            "md_parse",
+            "WebP*",
+            "VP8*"
+        ]
+        common: Link {
+            include_dirs: [
+                "native",
+                "vendor/md4c",
+                "vendor/libwebp", "vendor/libwebp/src"
+            ]
+        }
+        windows: Link {
+            c_sources: [
+                "vendor/md4c/md4c.c",
+                "native/md_parse.cpp",
+                "native/render.cpp",
+                "native/io_assets.cpp",
+                "native/fonts.cpp",
+                "vendor/libwebp/src/dec/alpha_dec.c",
+                "vendor/libwebp/src/dec/buffer_dec.c",
+                "vendor/libwebp/src/dec/frame_dec.c",
+                "vendor/libwebp/src/dec/idec_dec.c",
+                "vendor/libwebp/src/dec/io_dec.c",
+                "vendor/libwebp/src/dec/quant_dec.c",
+                "vendor/libwebp/src/dec/tree_dec.c",
+                "vendor/libwebp/src/dec/vp8_dec.c",
+                "vendor/libwebp/src/dec/vp8l_dec.c",
+                "vendor/libwebp/src/dec/webp_dec.c",
+                "vendor/libwebp/src/dsp/alpha_processing.c",
+                "vendor/libwebp/src/dsp/alpha_processing_sse2.c",
+                "vendor/libwebp/src/dsp/cpu.c",
+                "vendor/libwebp/src/dsp/dec.c",
+                "vendor/libwebp/src/dsp/dec_clip_tables.c",
+                "vendor/libwebp/src/dsp/dec_sse2.c",
+                "vendor/libwebp/src/dsp/filters.c",
+                "vendor/libwebp/src/dsp/lossless.c",
+                "vendor/libwebp/src/dsp/lossless_sse2.c",
+                "vendor/libwebp/src/dsp/rescaler.c",
+                "vendor/libwebp/src/dsp/rescaler_sse2.c",
+                "vendor/libwebp/src/dsp/upsampling.c",
+                "vendor/libwebp/src/dsp/upsampling_sse2.c",
+                "vendor/libwebp/src/dsp/yuv.c",
+                "vendor/libwebp/src/dsp/yuv_sse2.c",
+                "vendor/libwebp/src/utils/bit_reader_utils.c",
+                "vendor/libwebp/src/utils/color_cache_utils.c",
+                "vendor/libwebp/src/utils/filters_utils.c",
+                "vendor/libwebp/src/utils/huffman_utils.c",
+                "vendor/libwebp/src/utils/quant_levels_dec_utils.c",
+                "vendor/libwebp/src/utils/random_utils.c",
+                "vendor/libwebp/src/utils/rescaler_utils.c",
+                "vendor/libwebp/src/utils/thread_utils.c",
+                                "vendor/libwebp/src/utils/utils.c",
+                "vendor/libwebp/src/utils/palette.c",
+                "vendor/libwebp/src/dsp/alpha_processing_sse41.c",
+                "vendor/libwebp/src/dsp/dec_sse41.c",
+                "vendor/libwebp/src/dsp/filters_sse2.c",
+                "vendor/libwebp/src/dsp/lossless_sse41.c",
+
+                "vendor/libwebp/src/dsp/upsampling_sse41.c",
+                "vendor/libwebp/src/dsp/yuv_sse41.c"
+            ]
+            c_flags: [
+                "-O2",
+
+                "-DNOMINMAX",
+                "-DCOBJMACROS",
+                "-DUNICODE",
+                "-D_UNICODE"
+            ]
+            libs: [
+                "d3d11",
+                "dxgi",
+                "d2d1",
+                "dwrite",
+                "dcomp",
+                "windowscodecs",
+                "winhttp",
+                "imm32",
+                "ole32",
+                "oleaut32",
+                "uuid",
+                "user32",
+                "gdi32",
+                "shell32",
+                "shlwapi",
+                "advapi32",
+                "dwmapi",
+                "comdlg32",
+                "uxtheme"
+            ]
+        }
+    }
+}

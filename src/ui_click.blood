@@ -1,0 +1,143 @@
+namespace uiclick
+
+pub fn do_replace_all(mut a: app.App) needs { ffi.Native, std.sys.Env, std.sys.Fs } {
+    if !a.editing { action.set_editing(mut a, true) }
+    if a.matches.len() == 0u64 { return }
+    let repl = a.replace_input.clone()
+    let d = a.doc.clone()
+    let ed = a.editor.clone()
+    // Replace from end to start per block (group matches by block from last to first)
+    // Since matches from doc.find_matches are ordered by block and offset ascending, iterate reversed safely
+    let total = a.matches.len()
+    let count_done: u64 = 0u64
+    let i: i64 = total.to_i64() - 1i64
+    while i >= 0i64 {
+        let m = a.matches[i.to_u64()]
+        let p = editor.replace_match(ed, d, m.block, m.cell, m.start, m.end, repl)
+        if p.2 {
+            d = p.0
+            ed = p.1
+            count_done += 1u64
+        }
+        i -= 1i64
+    }
+    ed.dirty = true
+    input.apply_edit_pair(mut a, (d, ed))
+    action.recompute_matches(mut a)
+    a.notice = "${i18n.get(a.lang).notice_replaced} (${count_done})"
+    a.notice_at_ns = app.now_ns()
+}
+
+pub fn do_replace_current(mut a: app.App) needs { ffi.Native, std.sys.Env, std.sys.Fs } {
+    if !a.editing {
+        action.set_editing(mut a, true)
+    }
+    if a.matches.len() == 0u64 || a.current_match < 0i64 { return }
+    let idx = a.current_match.to_u64()
+    if idx >= a.matches.len() { return }
+    let m = a.matches[idx]
+    let repl = a.replace_input.clone()
+    let p = editor.replace_match(a.editor, a.doc, m.block, m.cell, m.start, m.end, repl)
+    if p.2 {
+        input.apply_edit_pair(mut a, (p.0, p.1))
+        a.editor.dirty = true
+        action.recompute_matches(mut a)
+        a.notice = i18n.get(a.lang).notice_replaced.clone()
+        a.notice_at_ns = app.now_ns()
+    }
+}
+
+pub fn edit_toolbar_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native } {
+    let tb_top = a.win_h - app.STATUS_H - 34.0
+    let lx = x - action.content_origin_x(a)
+    if y < tb_top { return }
+    // Layout matches view.blood draw_edit_toolbar:
+    // Left icons at x offsets: 6 (B), 40 (I), 74 (code), 108 (strike), 150 (undo), 184 (redo), 224 (table)
+    let row_idx = (lx / 34.0).to_i64()
+    if row_idx == 0 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 1u32)); a.last_edit_ns = app.now_ns(); return }
+    if row_idx == 1 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 2u32)); a.last_edit_ns = app.now_ns(); return }
+    if row_idx == 2 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 4u32)); a.last_edit_ns = app.now_ns(); return }
+    if row_idx == 3 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 8u32)); a.last_edit_ns = app.now_ns(); return }
+    if row_idx == 5 { input.apply_edit_pair(mut a, editor.undo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+    if row_idx == 6 { input.apply_edit_pair(mut a, editor.redo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+    if row_idx == 8 { input.apply_edit_pair(mut a, editor.insert_table_block(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+
+    // Table-specific ops to the right starting at x offset 270
+    if a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE {
+        let rel = lx - 270.0
+        if rel >= 0.0 {
+            let ws: Vec<f32> = [46.0, 54.0, 46.0, 46.0, 46.0, 34.0, 34.0, 34.0]
+            let ops = [1u64, 2u64, 3u64, 4u64, 5u64, 7u64, 8u64, 9u64]
+            let acc: f32 = 0.0
+            for si in 0..ws.len() {
+                if rel >= acc && rel < acc + ws[si] {
+                    input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, ops[si]))
+                    a.last_edit_ns = app.now_ns()
+                    return
+                }
+                acc += ws[si]
+            }
+        }
+    }
+}
+
+pub fn find_bar_rects(a: app.App) -> (f32, f32, f32, f32) {
+    let w: f32 = if a.replace_open { 404.0 } else { 366.0 }
+    (a.win_w - w - 18.0, app.HEADER_H + 8.0, w, if a.replace_open { 84.0 } else { 46.0 })
+}
+
+pub fn find_click(mut a: app.App, x: f32, y: f32) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    let r = find_bar_rects(a)
+    if !hit_box(x, y, r.0, r.1, r.2, r.3) { return false }
+    let lx = x - r.0
+    let ly = y - r.1
+    if hit_box(lx, ly, r.2 - 38.0, 6.0, 30.0, 30.0) { action.close_find(mut a); return true }
+    if hit_box(lx, ly, r.2 - 82.0, 6.0, 32.0, 30.0) { action.find_step(mut a, true); return true }
+    if hit_box(lx, ly, r.2 - 118.0, 6.0, 32.0, 30.0) { action.find_step(mut a, false); return true }
+    if hit_box(lx, ly, r.2 - 206.0, 6.0, 28.0, 30.0) {
+        a.match_case = !a.match_case
+        action.recompute_matches(mut a)
+        if a.matches.len() > 0u64 {
+            a.current_match = 0i64
+            action.jump_to_block(mut a, a.matches[0u64].block, true)
+        }
+        return true
+    }
+    if ly < 42.0 {
+        a.find_focus = 0u64
+        return true
+    }
+    if a.replace_open {
+        if hit_box(lx, ly, r.2 - 90.0, 44.0, 82.0, 34.0) { do_replace_all(mut a); return true }
+        if hit_box(lx, ly, r.2 - 178.0, 44.0, 84.0, 34.0) { do_replace_current(mut a); return true }
+        a.find_focus = 1u64
+        return true
+    }
+    true
+}
+
+fn hit_box(x: f32, y: f32, rx: f32, ry: f32, rw: f32, rh: f32) -> bool {
+    x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
+}
+
+pub fn quick_click(mut a: app.App, x: f32, y: f32) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    let r = quick_overlay_rect(a)
+    if !hit_box(x, y, r.0, r.1, r.2, r.3) { return false }
+    let ly = y - r.1 - 52.0
+    if ly >= 0.0 {
+        let idx = (ly / 34.0).to_u64()
+        if idx < a.quick_items.len() {
+            let p = a.quick_items[idx].clone()
+            a.quick_open = false
+            action.can_leave(mut a, 4u64, p)
+        }
+    }
+    true
+}
+
+pub fn quick_overlay_rect(a: app.App) -> (f32, f32, f32, f32) {
+    let w: f32 = 540.0
+    let h: f32 = std.num.min(420.0, 74.0 + (std.num.max(a.quick_items.len(), 1u64).to_f32() * 34.0).min(330.0))
+    let x = (a.win_w - w) * 0.5
+    (x, app.HEADER_H + 44.0, w, h)
+}

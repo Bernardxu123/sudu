@@ -1,0 +1,210 @@
+namespace session
+
+pub struct Session {
+    pub last_path: str,
+    pub scroll_ratio: f32,
+    pub theme_idx: u64,
+    pub font_scale: f32,
+    pub width_mode: u64,
+    pub sidebar_open: bool,
+    pub body_font: str,
+    pub code_font: str,
+    pub win_w: f32,
+    pub win_h: f32,
+    pub maximized: bool,
+    pub lang: u64,
+    pub show_line_numbers: bool,
+    pub auto_save: bool,
+    pub offline: bool,
+}
+
+pub fn default_session() -> Session {
+    Session {
+        last_path: "", scroll_ratio: 0.0, theme_idx: 1u64, font_scale: 1.0, width_mode: 1u64,
+        sidebar_open: false, body_font: "", code_font: "",
+        win_w: 1120.0, win_h: 820.0, maximized: false,
+        lang: 255u64, show_line_numbers: false, auto_save: true, offline: false,
+    }
+}
+
+fn esc_json(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 34u8 { out.push_bytes([92u8, 34u8]) }
+        else if c == 92u8 { out.push_bytes([92u8, 92u8]) }
+        else if c == 10u8 { out.push_bytes([92u8, 110u8]) }
+        else if c == 13u8 { out.push_bytes([92u8, 114u8]) }
+        else if c == 9u8 { out.push_bytes([92u8, 116u8]) }
+        else { out.push_byte(c) }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+fn find_key_value(s: str, key: str) -> Option<str> {
+    let pat = "\"${key}\""
+    let pb: [u8] = pat
+    let b: [u8] = s
+    let pos: u64 = 0u64
+    while pos < b.len() {
+        let f = std.bytes.find(b, pos, b.len(), pb)
+        if f >= b.len() { return .None }
+        let p = f + pb.len()
+        while p < b.len() && (b[p] == 32u8 || b[p] == 9u8 || b[p] == 10u8 || b[p] == 13u8) { p += 1u64 }
+        if p < b.len() && b[p] == 58u8 {
+            p += 1u64
+            while p < b.len() && (b[p] == 32u8 || b[p] == 9u8 || b[p] == 10u8 || b[p] == 13u8) { p += 1u64 }
+            if p >= b.len() { return .None }
+            if b[p] == 34u8 {
+                let e = p + 1u64
+                while e < b.len() {
+                    if b[e] == 92u8 { e += 2u64; continue }
+                    if b[e] == 34u8 { break }
+                    e += 1u64
+                }
+                if e <= b.len() { return .Some(s[(p + 1u64)..e].clone()) }
+                return .None
+            }
+            let e = p
+            while e < b.len() && b[e] != 44u8 && b[e] != 125u8 && b[e] != 93u8 { e += 1u64 }
+            let trim_e = e
+            while trim_e > p && (b[trim_e - 1u64] == 32u8 || b[trim_e - 1u64] == 10u8 || b[trim_e - 1u64] == 13u8) { trim_e -= 1u64 }
+            return .Some(s[p..trim_e].clone())
+        }
+        pos = f + pb.len()
+    }
+    .None
+}
+
+fn get_bool(s: str, key: str, fallback: bool) -> bool {
+    let v = get_str(s, key, if fallback { "true" } else { "false" })
+    v.trim() == "true"
+}
+
+fn get_str(s: str, key: str, fallback: str) -> str {
+    if find_key_value(s, key) is .Some(v) {
+        return json_unescape(v)
+    }
+    fallback.clone()
+}
+
+fn get_u64(s: str, key: str, fallback: u64) -> u64 {
+    let v = get_str(s, key, "${fallback}")
+    std.num.parse_u64(v) catch { std.Malformed { .. } => fallback, std.Overflow { .. } => fallback }
+}
+
+fn json_unescape(s: str) -> str {
+    let out: str = ""
+    let b: [u8] = s
+    let i: u64 = 0u64
+    while i < b.len() {
+        if b[i] == 92u8 && i + 1u64 < b.len() {
+            let c = b[i + 1u64]
+            if c == 110u8 { out.push("\n"); i += 2u64 }
+            else if c == 114u8 { out.push("\r"); i += 2u64 }
+            else if c == 116u8 { out.push("\t"); i += 2u64 }
+            else if c == 34u8 || c == 92u8 || c == 47u8 {
+                out.push(std.text.from_scalar(c.to_u32()))
+                i += 2u64
+            } else if c == 117u8 && i + 5u64 < b.len() {
+                let code: u32 = 0u32
+                let k: u64 = 0u64
+                while k < 4u64 {
+                    let hc = b[i + 2u64 + k]
+                    let v: u32 = if hc >= 48u8 && hc <= 57u8 { (hc - 48u8).to_u32() }
+                        else if hc >= 97u8 && hc <= 102u8 { (hc - 97u8 + 10u8).to_u32() }
+                        else if hc >= 65u8 && hc <= 70u8 { (hc - 65u8 + 10u8).to_u32() } else { 0u32 }
+                    code = (code << 4u32) | v
+                    k += 1u64
+                }
+                if code > 0u32 { out.push(std.text.from_scalar(code)) }
+                i += 6u64
+            } else { i += 1u64 }
+        } else {
+            let start = i
+            i += 1u64
+            while i < b.len() && (b[i] & 0xC0u8) == 0x80u8 { i += 1u64 }
+            out.push(s[start..i])
+        }
+    }
+    out
+}
+
+pub fn load(path: str) -> Session needs { std.sys.Fs, std.sys.Env } {
+    if path.is_empty() { return default_session() }
+    let raw = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return default_session(), std.Malformed { .. } => return default_session() }
+    parse_json_str(raw)
+}
+
+pub fn parse_json_str(raw: str) -> Session {
+    let s = default_session()
+    s.last_path = get_str(raw, "last_path", "")
+    let sr = std.num.parse_f64(get_str(raw, "scroll_ratio", "0")) catch { std.Malformed { .. } => 0.0 }
+    s.scroll_ratio = std.num.clamp(sr.to_f32(), 0.0, 1.0)
+    s.theme_idx = get_u64(raw, "theme_idx", s.theme_idx) % 5u64
+    let fs = std.num.parse_f64(get_str(raw, "font_scale", "1.0")) catch { std.Malformed { .. } => 1.0 }
+    s.font_scale = std.num.clamp(fs.to_f32(), 0.8, 1.6)
+    s.width_mode = std.num.min(get_u64(raw, "width_mode", 1u64), 2u64)
+    s.sidebar_open = get_bool(raw, "sidebar_open", false)
+    s.body_font = get_str(raw, "body_font", "")
+    if s.body_font == "null" { s.body_font = "" }
+    s.code_font = get_str(raw, "code_font", "")
+    if s.code_font == "null" { s.code_font = "" }
+    s.lang = get_u64(raw, "lang", 255u64)
+    s.show_line_numbers = get_bool(raw, "show_line_numbers", false)
+    s.auto_save = get_bool(raw, "auto_save", true)
+    s.offline = get_bool(raw, "offline", false)
+    if find_key_value(raw, "window_size") is .Some(arr_txt) {
+        let t = arr_txt.trim()
+        if t.starts_with("[") && t.ends_with("]") {
+            let inner = t[1..(t.len() - 1u64)].clone()
+            let parts = inner.split(",")
+            if parts.len() >= 2u64 {
+                let w = std.num.parse_f64(parts[0].trim()) catch { std.Malformed { .. } => 1120.0 }
+                let h = std.num.parse_f64(parts[1].trim()) catch { std.Malformed { .. } => 820.0 }
+                if w >= 500.0 && w <= 8000.0 { s.win_w = w.to_f32() }
+                if h >= 400.0 && h <= 8000.0 { s.win_h = h.to_f32() }
+            }
+        }
+    }
+    s.maximized = get_bool(raw, "maximized", false)
+    s
+}
+
+pub fn save(s: Session) needs { std.sys.Fs, std.sys.Env } {
+    let p = session_file_path()
+    if p.is_empty() { return }
+    std.sys.write_text(p, to_json(s)) catch { std.sys.IoError { .. } => {} }
+}
+
+test "session roundtrip" {
+    let mut_s = Session {
+        last_path: "D:\\测试\\a.md".clone(), scroll_ratio: 0.42, theme_idx: 1u64, font_scale: 1.0, width_mode: 1u64,
+        sidebar_open: false, body_font: "MiSans".clone(), code_font: "", win_w: 1280.0, win_h: 900.0, maximized: true,
+        lang: 1u64, show_line_numbers: true, auto_save: true, offline: true,
+    }
+    let r = session.parse_json_str(session.to_json(mut_s))
+    assert r.last_path == "D:\\测试\\a.md"
+    assert r.lang == 1u64 && r.show_line_numbers && r.offline && r.maximized
+    assert r.scroll_ratio > 0.41 && r.scroll_ratio < 0.43
+}
+
+pub fn session_file_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("SUDU_SESSION") is .Some(p) { return p }
+    if std.sys.Env.var("SUDU_NO_SESSION") is .Some(_) { return "" }
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? "C:\\Temp"
+    "${base}\\sudu\\session_blood.json"
+}
+
+pub fn to_json(s: Session) -> str {
+    let last = if s.last_path.is_empty() { "null".clone() } else { "\"${esc_json(s.last_path)}\"" }
+    let body = if s.body_font.is_empty() { "null".clone() } else { "\"${esc_json(s.body_font)}\"" }
+    let code = if s.code_font.is_empty() { "null".clone() } else { "\"${esc_json(s.code_font)}\"" }
+    let nl: bool = s.show_line_numbers
+    let au: bool = s.auto_save
+    let of: bool = s.offline
+    let sb: bool = s.sidebar_open
+    let mx: bool = s.maximized
+    "{\n  \"last_path\": ${last},\n  \"scroll_ratio\": ${s.scroll_ratio},\n  \"theme_idx\": ${s.theme_idx},\n  \"font_scale\": ${s.font_scale},\n  \"width_mode\": ${s.width_mode},\n  \"sidebar_open\": ${sb},\n  \"body_font\": ${body},\n  \"code_font\": ${code},\n  \"window_size\": [${s.win_w}, ${s.win_h}],\n  \"maximized\": ${mx},\n  \"lang\": ${s.lang},\n  \"show_line_numbers\": ${nl},\n  \"auto_save\": ${au},\n  \"offline\": ${of}\n}\n"
+}
