@@ -57,6 +57,25 @@ int main(int argc, char **argv) {
         delete[] m;
     }
     delete[] ico;
+        // Set PE subsystem to GUI (2) so no console window pops up
+    HANDLE hExe = CreateFileA(argv[1], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (hExe != INVALID_HANDLE_VALUE) {
+        DWORD fsz = GetFileSize(hExe, nullptr);
+        unsigned char *fb = new unsigned char[fsz];
+        DWORD rdn = 0, wrn = 0;
+        ReadFile(hExe, fb, fsz, &rdn, nullptr);
+        SetFilePointer(hExe, 0, nullptr, FILE_BEGIN);
+        IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER*)fb;
+        if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
+            IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64*)(fb + dos->e_lfanew);
+            nt->OptionalHeader.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+            nt->OptionalHeader.CheckSum = 0;
+            WriteFile(hExe, fb, fsz, &wrn, nullptr);
+            SetEndOfFile(hExe);
+        }
+        delete[] fb;
+        CloseHandle(hExe);
+    }
     printf("embedded icon (%d images) + manifest into %s\n", (int)imgCount, argv[1]);
     return 0;
 }

@@ -335,95 +335,46 @@ static void add_rect_geo(ID2D1GeometrySink *sink, float x, float y, float w, flo
 }
 
 static ID2D1PathGeometry* get_icon_geometry(WindowCtx *c, uint32_t id);
+#define NANOSVG_IMPLEMENTATION
+#include "../vendor/nanosvg/nanosvg.h"
 #include "icons_data.h"
+static ID2D1StrokeStyle* g_icon_stroke_style = nullptr;
 extern "C" const wchar_t* get_preferred_family_for_kind(uint32_t);
 
 static ID2D1PathGeometry* get_icon_geometry(WindowCtx *c, uint32_t id) {
     if (id >= (uint32_t)kIconCount) return nullptr;
     auto it = c->icon_geos.find(id);
     if (it != c->icon_geos.end()) return it->second;
-    std::string svg = std::string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\">") + kIconBodies[id] + "</svg>";
-    // Parse elements into one combined path geometry using a simple tag scanner
+
+    std::string full = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" + std::string(kIconBodies[id]) + "</svg>";
+    std::vector<char> buf(full.begin(), full.end());
+    buf.push_back('\0');
+    NSVGimage *img = nsvgParse(buf.data(), "px", 96.0f);
+
     ID2D1PathGeometry *geo = nullptr;
     c->d2d_fac->CreatePathGeometry(&geo);
+    if (!geo) { if (img) nsvgDelete(img); return nullptr; }
     ID2D1GeometrySink *sink = nullptr;
     geo->Open(&sink);
 
-    const char *s = svg.c_str();
-    size_t i = 0;
-    while (i < svg.size()) {
-        const char *lt = strchr(s + i, '<');
-        if (!lt) break;
-        const char *gt = strchr(lt, '>');
-        if (!gt) break;
-        std::string tag(lt, gt - lt + 1);
-        std::string low = tag;
-        for (auto &ch : low) ch = (char)tolower((unsigned char)ch);
-        if (low.rfind("<path", 0) == 0) {
-            auto dp = tag.find(" d=\"");
-            if (dp != std::string::npos) {
-                auto de = tag.find('"', dp + 4);
-                std::string d = tag.substr(dp + 4, de - (dp + 4));
-                parse_path_d(sink, d.c_str());
-            }
-        } else if (low.rfind("<rect", 0) == 0) {
-            auto numattr = [&](const char *k) -> float {
-                std::string pat = std::string(" ") + k + "=\"";
-                auto p = tag.find(pat);
-                if (p == std::string::npos) return 0;
-                return (float)atof(tag.c_str() + p + pat.size());
-            };
-            add_rect_geo(sink, numattr("x"), numattr("y"), numattr("width"), numattr("height"), numattr("rx"));
-        } else if (low.rfind("<circle", 0) == 0) {
-            auto numattr = [&](const char *k) -> float {
-                std::string pat = std::string(" ") + k + "=\"";
-                auto p = tag.find(pat);
-                if (p == std::string::npos) return 0;
-                return (float)atof(tag.c_str() + p + pat.size());
-            };
-            float cx = numattr("cx"), cy = numattr("cy"), r = numattr("r");
-            float kr = r * 0.55228475f;
-            sink->BeginFigure(D2D1::Point2F(cx, cy - r), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddBeziers((D2D1_BEZIER_SEGMENT[]) {
-                {D2D1::Point2F(cx + kr, cy - r), D2D1::Point2F(cx + r, cy - kr), D2D1::Point2F(cx + r, cy)},
-                {D2D1::Point2F(cx + r, cy + kr), D2D1::Point2F(cx + kr, cy + r), D2D1::Point2F(cx, cy + r)},
-                {D2D1::Point2F(cx - kr, cy + r), D2D1::Point2F(cx - r, cy + kr), D2D1::Point2F(cx - r, cy)},
-                {D2D1::Point2F(cx - r, cy - kr), D2D1::Point2F(cx - kr, cy - r), D2D1::Point2F(cx, cy - r)}
-            }, 4);
-            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        } else if (low.rfind("<line", 0) == 0) {
-            auto numattr = [&](const char *k) -> float {
-                std::string pat = std::string(" ") + k + "=\"";
-                auto p = tag.find(pat);
-                if (p == std::string::npos) return 0;
-                return (float)atof(tag.c_str() + p + pat.size());
-            };
-            float x1 = numattr("x1"), y1 = numattr("y1"), x2 = numattr("x2"), y2 = numattr("y2");
-            sink->BeginFigure(D2D1::Point2F(x1, y1), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddLine(D2D1::Point2F(x2, y2));
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        } else if (low.rfind("<polyline", 0) == 0) {
-            auto pp = tag.find(" points=\"");
-            if (pp != std::string::npos) {
-                auto pe = tag.find('"', pp + 9);
-                std::string pts = tag.substr(pp + 9, pe - (pp + 9));
-                SvgParser psp(pts.c_str());
-                std::vector<D2D1_POINT_2F> v;
-                while (psp.is_num_start()) { float x = psp.num(); float y = psp.num(); v.push_back(D2D1::Point2F(x, y)); }
-                if (v.size() >= 2) {
-                    sink->BeginFigure(v[0], D2D1_FIGURE_BEGIN_HOLLOW);
-                    sink->AddLines(v.data() + 1, (UINT32)(v.size() - 1));
-                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (img) {
+        for (NSVGshape *sh = img->shapes; sh; sh = sh->next) {
+            for (NSVGpath *p = sh->paths; p; p = p->next) {
+                if (p->npts < 2) continue;
+                sink->BeginFigure(D2D1::Point2F(p->pts[0], p->pts[1]), D2D1_FIGURE_BEGIN_HOLLOW);
+                std::vector<D2D1_POINT_2F> pts;
+                pts.reserve(p->npts);
+                for (int k = 1; k < p->npts; k++) {
+                    pts.push_back(D2D1::Point2F(p->pts[k*2], p->pts[k*2+1]));
                 }
+                if (!pts.empty()) sink->AddLines(pts.data(), (UINT32)pts.size());
+                sink->EndFigure(p->closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
             }
         }
-        i = (size_t)(gt - s) + 1;
+        nsvgDelete(img);
     }
     sink->Close();
     sink->Release();
-
-    // Simplify circle geometry: convert all closed path geometry into geometry group? For simplicity, path above works fine for stroke icons except circle corners.
-    // Better: handle circle precisely via adding four quarter circles with arc parser:
     c->icon_geos[id] = geo;
     return geo;
 }
@@ -490,35 +441,54 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_NCCALCSIZE: {
-            if (wp == TRUE) {
-                // Remove standard non-client area for borderless window with thin resize frame
-                return 0;
+            if (wp == TRUE) return 0;
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            MINMAXINFO *mmi = (MINMAXINFO*)lp;
+            HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{sizeof(mi)};
+            if (GetMonitorInfoW(hMon, &mi)) {
+                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
             }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return 0;
         }
         case WM_NCHITTEST: {
-            LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
-            if (hit == HTCLIENT || hit == HTNOWHERE) {
-                POINT pt{LOWORD(lp), HIWORD(lp)};
-                ScreenToClient(hwnd, &pt);
-                RECT rc; GetClientRect(hwnd, &rc);
-                int border = 6;
-                bool top = pt.y >= 0 && pt.y < border;
-                bool bottom = pt.y < rc.bottom && pt.y >= rc.bottom - border;
-                bool left = pt.x >= 0 && pt.x < border;
-                bool right = pt.x < rc.right && pt.x >= rc.right - border;
-                if (!c->maximized) {
-                    if (top && left) return HTTOPLEFT;
-                    if (top && right) return HTTOPRIGHT;
-                    if (bottom && left) return HTBOTTOMLEFT;
-                    if (bottom && right) return HTBOTTOMRIGHT;
-                    if (left) return HTLEFT;
-                    if (right) return HTRIGHT;
-                    if (top) return HTTOP;
-                    if (bottom) return HTBOTTOM;
-                }
+            POINT pt{LOWORD(lp), HIWORD(lp)};
+            ScreenToClient(hwnd, &pt);
+            RECT rc; GetClientRect(hwnd, &rc);
+            int border = 7;
+            bool left = pt.x >= 0 && pt.x < border;
+            bool right = pt.x < rc.right && pt.x >= rc.right - border;
+            bool top = pt.y >= 0 && pt.y < border;
+            bool bottom = pt.y < rc.bottom && pt.y >= rc.bottom - border;
+            if (!IsZoomed(hwnd)) {
+                if (top && left) return HTTOPLEFT;
+                if (top && right) return HTTOPRIGHT;
+                if (bottom && left) return HTBOTTOMLEFT;
+                if (bottom && right) return HTBOTTOMRIGHT;
+                if (left) return HTLEFT;
+                if (right) return HTRIGHT;
+                if (top) return HTTOP;
+                if (bottom) return HTBOTTOM;
             }
-            return hit;
+            // Header drag area (y < 40): exclude sidebar button [0,44] and right controls (last ~470px)
+            if (pt.y >= 0 && pt.y < 40) {
+                bool left_ui = pt.x < 115;
+                bool right_ui = pt.x > rc.right - 470;
+                if (!left_ui && !right_ui) return HTCAPTION;
+            }
+            return HTCLIENT;
+        }
+        case WM_NCLBUTTONDBLCLK: {
+            if (wp == HTCAPTION) {
+                if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+                else ShowWindow(hwnd, SW_MAXIMIZE);
+            }
+            return 0;
         }
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
@@ -707,6 +677,8 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    if (w < 1120.0) w = 1200.0;
+    if (h < 680.0) h = 800.0;
     auto *c = new WindowCtx();
     c->win_w = (int)w; c->win_h = (int)h;
     c->maximized = maximized != 0;
@@ -721,15 +693,13 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     wc.lpszClassName = L"SuduBloodWindow";
     RegisterClassExW(&wc);
 
-    DWORD style = WS_OVERLAPPEDWINDOW;
+    DWORD style = WS_POPUP;
     DWORD exstyle = WS_EX_APPWINDOW;
     HINSTANCE hInst = GetModuleHandleW(nullptr);
 
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    RECT wr{0, 0, (LONG)w, (LONG)h};
-    AdjustWindowRectExForDpi(&wr, style, FALSE, exstyle, GetDpiForSystem());
-    int ww = wr.right - wr.left;
-    int wh = wr.bottom - wr.top;
+    int ww = (int)w;
+    int wh = (int)h;
     int wx = (x > -30000) ? (int)x : (sw - ww) / 2;
     int wy = (y > -30000) ? (int)y : (sh - wh) / 2;
 
@@ -748,10 +718,12 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
 
     int cornerPref = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+    MARGINS mg{0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(hwnd, &mg);
     BOOL darkAttr = dark != 0;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkAttr, sizeof(darkAttr));
-    BOOL borders = FALSE;
-    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &borders, sizeof(borders));
+    COLORREF borderCol = 0xFFFFFFFE;
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &borderCol, sizeof(borderCol));
 
     c->dpi_scale = 1.0f;
 
@@ -800,6 +772,13 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&c->wic));
 
     // Preload bundled/system font families into format cache lazily.
+    SetWindowPos(hwnd, nullptr, wx, wy, (int)w, (int)h, SWP_NOZORDER | SWP_NOACTIVATE);
+    {
+        RECT crc2; GetClientRect(hwnd, &crc2);
+        c->win_w = crc2.right - crc2.left;
+        c->win_h = crc2.bottom - crc2.top;
+        recreate_swapchain(c);
+    }
     if (maximized) ShowWindow(hwnd, SW_MAXIMIZE);
     else ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
@@ -1167,16 +1146,22 @@ uint32_t sudu_measure_text(uint64_t win, const uint8_t *s, size_t n, float max_w
 void sudu_draw_icon(uint64_t win, uint32_t icon_id, float x, float y, float size, uint32_t rgba, float alpha) {
     WindowCtx *c = ctx_from_u64(win);
     if (!c || !c->dc) return;
-    // Use D2D1SvgDocument cached or path geometry? Our icon_geos is path geometry built from icon body.
     ID2D1PathGeometry *geo = get_icon_geometry(c, icon_id);
     if (!geo) return;
+    if (!g_icon_stroke_style) {
+        D2D1_STROKE_STYLE_PROPERTIES ssp = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+            D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_SOLID, 0.0f);
+        c->d2d_fac->CreateStrokeStyle(ssp, nullptr, 0, &g_icon_stroke_style);
+    }
     float sc = size / 24.0f;
     D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F(sc, 0, 0, sc, x, y);
     c->dc->SetTransform(&m);
     uint32_t r = rgba & 0xFF, g = (rgba >> 8) & 0xFF, b = (rgba >> 16) & 0xFF;
     uint32_t a = (uint8_t)std::lround(std::max(0.0f, std::min(255.0f, ((rgba >> 24) & 0xFF) * alpha)));
     c->solid->SetColor(D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f));
-    c->dc->DrawGeometry(geo, c->solid, 1.5f, nullptr);
+    float thickness_px = (size >= 20.0f) ? 1.65f : 1.45f;
+    c->dc->DrawGeometry(geo, c->solid, thickness_px / std::max(sc, 0.1f), g_icon_stroke_style);
     c->dc->SetTransform(D2D1::IdentityMatrix());
 }
 
@@ -1615,4 +1600,19 @@ extern "C" void sudu_rich_set_colors_full(uint64_t h, uint32_t default_c, uint32
     rl->default_color = default_c;
     rl->link_color = link_c;
     rl->code_bg = code_c;
+}
+
+extern "C" float sudu_client_width(uint64_t win) {
+    WindowCtx *c = ctx_from_u64(win);
+    if (!c || !c->hwnd) return 0;
+    RECT r; GetClientRect(c->hwnd, &r);
+    c->win_w = r.right - r.left;
+    return (float)c->win_w;
+}
+extern "C" float sudu_client_height(uint64_t win) {
+    WindowCtx *c = ctx_from_u64(win);
+    if (!c || !c->hwnd) return 0;
+    RECT r; GetClientRect(c->hwnd, &r);
+    c->win_h = r.bottom - r.top;
+    return (float)c->win_h;
 }

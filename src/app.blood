@@ -200,7 +200,7 @@ pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) 
     if sess.lang == 255u64 { s2.lang = lang }
 
     let app = App {
-        win, win_w: if s2.win_w < 900.0 { 1280.0 } else { s2.win_w }, win_h: if s2.win_h < 640.0 { 820.0 } else { s2.win_h }, maximized: s2.maximized, focused: true,
+        win, win_w: if s2.win_w < 1120.0 { 1200.0 } else { s2.win_w }, win_h: if s2.win_h < 680.0 { 800.0 } else { s2.win_h }, maximized: s2.maximized, focused: true,
         session: s2.clone(), lang, theme_idx: s2.theme_idx, font_scale: s2.font_scale,
         width_mode: s2.width_mode, sidebar_open: s2.sidebar_open, show_line_numbers: s2.show_line_numbers,
         body_font: s2.body_font, code_font: s2.code_font, font_rev: 1u64, offline: s2.offline,

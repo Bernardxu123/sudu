@@ -180,31 +180,26 @@ fn handle_tab(mut a: app.App, shift: bool) needs { ffi.Native } {
 }
 
 pub fn header_btn_at(a: app.App, x: f32, y: f32) -> u64 {
-    if y < 0.0 || y >= app.HEADER_H { return BTN_NONE }
-    let lx: f32 = 8.0
-    if hit_rect(x, y, lx, 6.0, 28.0, 28.0) { return BTN_SIDEBAR }
+    if y < 4.0 || y >= app.HEADER_H - 2.0 { return BTN_NONE }
+    if hit_rect(x, y, 10.0, 7.0, 30.0, 28.0) { return BTN_SIDEBAR }
     if a.editing || a.editor.dirty {
-        if hit_rect(x, y, lx + 32.0, 6.0, 28.0, 28.0) { return BTN_SAVE }
+        if hit_rect(x, y, 46.0, 7.0, 30.0, 28.0) { return BTN_SAVE }
     }
-    let r0 = a.win_w - 34.0
-    if hit_rect(x, y, r0, 4.0, 32.0, 32.0) { return BTN_CLOSE }
-    if hit_rect(x, y, r0 - 34.0, 4.0, 32.0, 32.0) { return BTN_MAX }
-    if hit_rect(x, y, r0 - 68.0, 4.0, 32.0, 32.0) { return BTN_MIN }
-    let rx = r0 - 68.0 - 38.0
-    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_ABOUT }
-    rx -= 34.0
-    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_SETTINGS }
-    rx -= 34.0
-    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_FIND }
-    rx -= 34.0
-    if hit_rect(x, y, rx, 7.0, 32.0, 26.0) { return BTN_LANG }
-    rx -= 12.0
-    let pill_w: f32 = 136.0
-    let px = rx - pill_w
-    if hit_rect(x, y, px, 6.0, 68.0, 28.0) { return BTN_MODE_READ }
-    if hit_rect(x, y, px + 68.0, 6.0, 68.0, 28.0) { return BTN_MODE_EDIT }
+    let xr = a.win_w - 40.0
+    if hit_rect(x, y, xr, 7.0, 32.0, 28.0) { return BTN_CLOSE }
+    if hit_rect(x, y, xr - 38.0, 7.0, 32.0, 28.0) { return BTN_MAX }
+    if hit_rect(x, y, xr - 76.0, 7.0, 32.0, 28.0) { return BTN_MIN }
+    if hit_rect(x, y, xr - 122.0, 7.0, 32.0, 28.0) { return BTN_ABOUT }
+    if hit_rect(x, y, xr - 158.0, 7.0, 32.0, 28.0) { return BTN_SETTINGS }
+    if hit_rect(x, y, xr - 194.0, 7.0, 32.0, 28.0) { return BTN_FIND }
+    if hit_rect(x, y, xr - 230.0, 7.0, 32.0, 28.0) { return BTN_LANG }
+    let px = xr - 244.0 - 138.0
+    if hit_rect(x, y, px, 7.0, 69.0, 28.0) { return BTN_MODE_READ }
+    if hit_rect(x, y, px + 69.0, 7.0, 69.0, 28.0) { return BTN_MODE_EDIT }
     BTN_NONE
 }
+
+
 
 fn hit_rect(x: f32, y: f32, rx: f32, ry: f32, rw: f32, rh: f32) -> bool {
     x >= rx && x <= rx + rw && y >= ry && y <= ry + rh

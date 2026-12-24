@@ -66,7 +66,9 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
     let pal0 = theme.get(sess.theme_idx)
     let mx_flag: u64 = if sess.maximized { 1u64 } else { 0u64 }
     let dark_flag: u32 = if pal0.dark { 1u32 } else { 0u32 }
-    let w = ffi.Native.open_window(sess.win_w.to_f64(), sess.win_h.to_f64(), -1.0, -1.0, mx_flag, dark_flag, sess.lang.to_u32())
+    let init_ww = if sess.win_w < 1120.0 { 1200.0 } else { sess.win_w }
+    let init_wh = if sess.win_h < 680.0 { 800.0 } else { sess.win_h }
+    let w = ffi.Native.open_window(init_ww.to_f64(), init_wh.to_f64(), -1.0, -1.0, mx_flag, dark_flag, sess.lang.to_u32())
     if w == 0u64 { return 2u8 }
     defer { ffi.Native.close_window(w) }
 
@@ -88,6 +90,13 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
 
     while running {
         loop_iter += 1u64
+        let cw_real = ffi.Native.client_width(st.win)
+        let ch_real = ffi.Native.client_height(st.win)
+        if cw_real > 200.0 && (cw_real != st.win_w || ch_real != st.win_h) {
+            st.win_w = cw_real
+            st.win_h = ch_real
+            action.relayout_keep_ratio(mut st)
+        }
         let frame_now = app.now_ns()
         let dt: f32 = (frame_now - st.last_frame_ns).to_f32() / 1_000_000_000.0
         if dt <= 0.0 { dt = 0.016 }

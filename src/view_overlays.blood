@@ -329,12 +329,12 @@ pub fn draw_status_bar(mut a: app.App) needs { ffi.Native } {
     ffi.Native.fill_rect(a.win, 0.0, sy, a.win_w, 1.0, pal.border_subtle)
     let s = i18n.get(a.lang)
 
-    // Left: format badge + scroll percentage or editing position
-    let fmt_txt = if a.doc.format == doc.FMT_TXT { s.status_fmt_plain } else if a.doc.format == doc.FMT_YAML { s.status_fmt_yaml } else { s.status_fmt_md }
-    tto(a.win, fmt_txt, 12.0, sy, 70.0, 11.0, pal.accent, 1u32, 600u32, 0u32, 1u32)
+    // Left: format badge + position/scroll percentage
+    let fmt_txt: str = if a.doc.format == doc.FMT_TXT { "TXT".clone() } else if a.doc.format == doc.FMT_YAML { "YAML".clone() } else { "Markdown".clone() }
+    tto(a.win, fmt_txt, 16.0, sy, 80.0, 11.0, pal.accent, 0u32, 600u32, 0u32, 1u32)
 
     let pos_txt: str = if a.editing {
-        "${s.editing_prefix}${a.editor.caret.block + 1u64}${if a.lang == 0u64 { "/" } else { "/" }}${a.doc.blocks.len()}"
+        if a.lang == 0u64 { "块 ${a.editor.caret.block + 1u64} / ${a.doc.blocks.len()}" } else { "Block ${a.editor.caret.block + 1u64} of ${a.doc.blocks.len()}" }
     } else {
         let total_h = doc.total_height(a.doc, layout.BLOCK_GAP)
         let vh = action.body_view_h(a)
@@ -342,14 +342,14 @@ pub fn draw_status_bar(mut a: app.App) needs { ffi.Native } {
         let pct = (std.num.clamp(a.viewport_y / max_s, 0.0, 1.0) * 100.0).to_u32()
         "${pct}%"
     }
-    tto(a.win, pos_txt, 74.0, sy, 170.0, 11.0, pal.text_secondary, 1u32, 400u32, 0u32, 1u32)
+    tto(a.win, pos_txt, 86.0, sy, 150.0, 11.0, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
 
-    // Middle: notice (auto fades after 4 seconds)
+    // Middle: notice
     let age = app.now_ns() - a.notice_at_ns
     if !a.notice.is_empty() && age < 4_000_000_000u64 {
         let alpha: f32 = if age > 3_400_000_000u64 { (4_000_000_000u64 - age).to_f32() / 600_000_000.0 } else { 1.0 }
         let col = theme.mix_rgba(pal.bg_sidebar, pal.text_secondary, alpha)
-        tto(a.win, a.notice, 250.0, sy, std.num.max(a.win_w * 0.42, 100.0), 11.0, col, 0u32, 400u32, 0u32, 1u32)
+        tto(a.win, a.notice, 250.0, sy, std.num.max(a.win_w - 520.0, 100.0), 11.0, col, 0u32, 400u32, 1u32, 1u32)
     }
 
     // Right: words + lines
@@ -358,7 +358,7 @@ pub fn draw_status_bar(mut a: app.App) needs { ffi.Native } {
     } else {
         "${a.doc.words} words · ${a.doc.lines} lines"
     }
-    tto(a.win, right_str, a.win_w - 230.0, sy, 218.0, 11.0, pal.text_muted, 0u32, 400u32, 2u32, 1u32)
+    tto(a.win, right_str, a.win_w - 240.0, sy, 224.0, 11.0, pal.text_secondary, 0u32, 400u32, 2u32, 1u32)
 }
 
 fn rro(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) needs { ffi.Native } {

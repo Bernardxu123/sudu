@@ -97,6 +97,8 @@ pub extern service Native {
     fn ime_is_composing(win: u64) -> u64 = "sudu_ime_is_composing"
     fn get_system_locale_lang() -> u64 = "sudu_get_system_locale_lang"
     fn now_ns() -> u64 = "sudu_now_ns"
+    fn client_width(win: u64) -> f32 = "sudu_client_width"
+    fn client_height(win: u64) -> f32 = "sudu_client_height"
     fn file_size_bytes(path: [u8]) -> u64 = "sudu_file_size_bytes"
     fn capture_png(win: u64, path: [u8]) -> u32 = "sudu_capture_window_png"
     fn capture_flush(win: u64) -> u32 = "sudu_capture_flush"

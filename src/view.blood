@@ -111,55 +111,55 @@ pub fn draw_header(mut a: app.App) needs { ffi.Native } {
     ffi.Native.fill_rect(a.win, 0.0, app.HEADER_H - 1.0, a.win_w, 1.0, pal.border_subtle)
 
     let s = i18n.get(a.lang)
-    icon_btn(mut a, input.BTN_SIDEBAR, 0u32, 8.0, 6.0, 28.0, 28.0, pal.text_secondary, pal.text_primary, a.sidebar_open, false)
-    let left_x: f32 = 44.0
+    icon_btn(mut a, input.BTN_SIDEBAR, 0u32, 10.0, 7.0, 30.0, 28.0, pal.text_secondary, pal.text_primary, a.sidebar_open, false)
+    let left_x: f32 = 50.0
     if a.editing || a.editor.dirty {
-        icon_btn(mut a, input.BTN_SAVE, 7u32, 42.0, 6.0, 28.0, 28.0, pal.text_secondary, pal.accent, false, false)
-        left_x = 76.0
+        icon_btn(mut a, input.BTN_SAVE, 7u32, 46.0, 7.0, 30.0, 28.0, pal.text_secondary, pal.accent, false, false)
+        left_x = 86.0
     }
-
-    // Filename + dirty dot
     let fname = if a.path.is_empty() { s.app_name.clone() } else { doc.path_file_name(a.path) }
-    txt(a.win, fname, left_x, 11.0, a.win_w * 0.38, 13.5, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+    let fname_max_w = std.num.max(a.win_w - left_x - 560.0, 100.0)
+    txt(a.win, fname, left_x, 7.0, fname_max_w, 13.0, pal.text_secondary, 0u32, 500u32, 0u32, 1u32)
     if a.editor.dirty {
-        let fw = layout.measure_text_w(a.win, fname, 13.5, 0u32, 400u32)
-        ffi.Native.draw_circle(a.win, left_x + fw + 10.0, app.HEADER_H * 0.5, 3.0, pal.warning)
+        let fw = layout.measure_text_w(a.win, fname, 13.0, 0u32, 500u32)
+        ffi.Native.draw_circle(a.win, left_x + std.num.min(fw, fname_max_w) + 10.0, 21.0, 3.0, pal.accent)
     }
 
-    // Right controls from right edge
-    let r0 = a.win_w - 34.0
-    icon_btn(mut a, input.BTN_CLOSE, 18u32, r0, 4.0, 32.0, 32.0, pal.text_secondary, pal.text_primary, false, true)
-    icon_btn(mut a, input.BTN_MAX, if a.maximized { 31u32 } else { 30u32 }, r0 - 34.0, 4.0, 32.0, 32.0, pal.text_secondary, pal.text_primary, false, false)
-    icon_btn(mut a, input.BTN_MIN, 29u32, r0 - 68.0, 4.0, 32.0, 32.0, pal.text_secondary, pal.text_primary, false, false)
+    // Explicit slots from right edge: w=32, step=38
+    let xr = a.win_w - 40.0     // close
+    let xm = xr - 38.0          // maximize
+    let xn = xr - 76.0          // minimize
+    icon_btn(mut a, input.BTN_CLOSE, 18u32, xr, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, true)
+    icon_btn(mut a, input.BTN_MAX, if a.maximized { 31u32 } else { 30u32 }, xm, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
+    icon_btn(mut a, input.BTN_MIN, 29u32, xn, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
 
-    let rx = r0 - 68.0 - 40.0
-    // '?' icon for shortcuts
-    icon_btn_text(mut a, rx, 7.0, "?", input.BTN_ABOUT, pal)
-    rx -= 36.0
-    icon_btn(mut a, input.BTN_SETTINGS, 6u32, rx, 7.0, 32.0, 26.0, pal.text_secondary, pal.text_primary, a.settings_open, false)
-    rx -= 36.0
-    icon_btn(mut a, input.BTN_FIND, 4u32, rx, 7.0, 32.0, 26.0, pal.text_secondary, pal.text_primary, a.find_open, false)
+    ffi.Native.fill_rect(a.win, xn - 11.0, 13.0, 1.0, 16.0, pal.border_subtle)
+    let xi = xn - 46.0          // info (about)
+    let xs = xi - 36.0          // settings
+    let xf = xs - 36.0          // find
+    let xl = xf - 36.0          // lang
+    icon_btn(mut a, input.BTN_ABOUT, 35u32, xi, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.about_open, false)
+    icon_btn(mut a, input.BTN_SETTINGS, 6u32, xs, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.settings_open, false)
+    icon_btn(mut a, input.BTN_FIND, 4u32, xf, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.find_open, false)
+    icon_btn(mut a, input.BTN_LANG, 32u32, xl, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
 
-    // Mode pill: 阅读 / 编辑
-    rx -= 38.0
-    let pill_w: f32 = 136.0
-    let px = rx - pill_w
-    let py: f32 = 6.0
-    rr(a.win, px, py, pill_w, 28.0, 8.0, pal.bg_code)
+    // Mode pill
+    let pill_w: f32 = 138.0
+    let px = xl - 14.0 - pill_w
+    rr(a.win, px, 7.0, pill_w, 28.0, 14.0, pal.bg_code)
     let seg_w = pill_w * 0.5
     let target_seg: f32 = if a.editing { 1.0 } else { 0.0 }
     a.mode_pill_spring.retarget(target_seg)
     let seg_x = px + a.mode_pill_spring.x * seg_w
-    rr(a.win, seg_x + 2.0, py + 2.0, seg_w - 4.0, 24.0, 6.0, pal.bg_surface)
-    icon(a.win, 2u32, seg_x + 8.0, py + 6.5, 15.0, if !a.editing { pal.accent } else { pal.text_secondary })
-    txt(a.win, s.read_mode, seg_x + 26.0, py, seg_w - 28.0, 12.5, if !a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, 400u32, 0u32, 1u32)
-    icon(a.win, 3u32, seg_x + seg_w + 8.0, py + 6.5, 15.0, if a.editing { pal.accent } else { pal.text_secondary })
-    txt(a.win, s.edit_mode, seg_x + seg_w + 26.0, py, seg_w - 28.0, 12.5, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, 400u32, 0u32, 1u32)
-
-    rx -= (pill_w + 4.0)
-    // Language badge icon (32 = globe icon we appended)
-    icon_btn(mut a, input.BTN_LANG, 32u32, rx - 32.0, 7.0, 32.0, 26.0, pal.text_secondary, pal.text_primary, false, false)
+    rr(a.win, seg_x + 3.0, 10.0, seg_w - 6.0, 22.0, 11.0, pal.bg_surface)
+    let read_on = !a.editing
+    icon(a.win, 2u32, seg_x + 10.0, 13.5, 15.0, if read_on { pal.accent } else { pal.text_secondary })
+    txt(a.win, s.read_mode, seg_x + 30.0, 7.0, seg_w - 30.0, 12.0, if read_on { pal.text_primary } else { pal.text_secondary }, 0u32, if read_on { 600u32 } else { 400u32 }, 0u32, 1u32)
+    icon(a.win, 3u32, seg_x + seg_w + 10.0, 13.5, 15.0, if a.editing { pal.accent } else { pal.text_secondary })
+    txt(a.win, s.edit_mode, seg_x + seg_w + 30.0, 7.0, seg_w - 30.0, 12.0, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, if a.editing { 600u32 } else { 400u32 }, 0u32, 1u32)
 }
+
+
 
 fn draw_line_numbers(mut a: app.App, first_bi: u64, last_bi: u64, side_x: f32, ln_w: f32, body_h: f32, body_top: f32, origin_x: f32) needs { ffi.Native } {
     let pal = a.pal
