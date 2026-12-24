@@ -27,11 +27,11 @@ pub const BTN_SETTINGS: u64 = 5u64
 pub const BTN_SIDEBAR: u64 = 1u64
 
 pub fn apply_edit_pair(mut a: app.App, pair: (doc.Doc, editor.Editor)) needs { ffi.Native } {
-    let pair = (pair.0.clone(), pair.1.clone())
-    let same_count = pair.0.blocks.len() == a.doc.blocks.len()
-    let cb = pair.1.caret.block
-    a.doc = pair.0
-    a.editor = pair.1
+    let pr = (pair.0.clone(), pair.1.clone())
+    let same_count = pr.0.blocks.len() == a.doc.blocks.len()
+    let cb = pr.1.caret.block
+    a.doc = pr.0
+    a.editor = pr.1
     // Surgical cache invalidation: only invalidate edited block (and adjacent merge target) unless count changed
     if same_count && cb < a.doc.blocks.len() {
         layout.invalidate_block(mut a.cache, a.doc.blocks[cb].id)

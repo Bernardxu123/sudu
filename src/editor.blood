@@ -1130,3 +1130,16 @@ pub struct Editor {
     pub undo: Vec<EditRecord>,
     pub redo: Vec<EditRecord>,
 }
+
+test "Editor insert undo redo roundtrip" {
+    provide { ffi.Native } {
+        let d0 = doc.parse("你好世界\n", "edit.md")
+        let ed0 = Editor.new()
+        let p1 = insert_text(ed0, d0, "!")
+        assert(doc.serialize(p1.0) == "!你好世界\n")
+        let p2 = undo(p1.1, p1.0)
+        assert(doc.serialize(p2.0) == "你好世界\n")
+        let p3 = redo(p2.1, p2.0)
+        assert(doc.serialize(p3.0) == "!你好世界\n")
+    }
+}

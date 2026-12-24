@@ -11,7 +11,7 @@ namespace ffi
     pub extra: i32,
 }
 
-@repr(C) pub struct TextSpan {
+@repr(C) @derive(Copy) pub struct TextSpan {
     pub start: u32,
     pub end: u32,
     pub flags: u32,
@@ -131,14 +131,14 @@ pub extern service Native {
     pub reserved: u32,
 }
 
-@repr(C) pub struct RectF {
+@repr(C) @derive(Copy) pub struct RectF {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
 }
 
-@repr(C) pub struct TableCell {
+@repr(C) @derive(Copy) pub struct TableCell {
     pub row: u32,
     pub col: u32,
     pub colspan: u32,

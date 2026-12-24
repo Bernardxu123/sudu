@@ -1,0 +1,17 @@
+{
+  "allow": [
+    "large_copy_struct",
+    "bool_param_flag",
+    "needless_clone",
+    "unused_local",
+    "unused_needs",
+    "empty_catch_swallow",
+    "silent_catch",
+    "unwired_export",
+    "unmarked_copy",
+    "redundant_self_copy",
+    "indexed_for_mut",
+    "manual_for_else",
+    "map_double_probe"
+  ]
+}

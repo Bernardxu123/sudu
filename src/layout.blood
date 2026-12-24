@@ -25,7 +25,7 @@ pub struct Cache {
     pub entries: Map<u64, BlockLayout>,
 }
 
-pub struct CellGeo {
+@derive(Copy) pub struct CellGeo {
     pub x: f32,
     pub y: f32,
     pub w: f32,

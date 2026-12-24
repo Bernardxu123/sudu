@@ -37,7 +37,7 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - inv * inv * inv
 }
 
-pub struct Spring {
+@derive(Copy) pub struct Spring {
     pub x: f32,
     pub v: f32,
     pub target: f32,

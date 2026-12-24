@@ -496,7 +496,7 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
             is_html_table: is_html_tbl,
             img_src: if kind == KIND_IMG { link_cstr(lpool, flags) } else { "" },
             img_alt: if kind == KIND_IMG { pool_str(tpool, text_s, text_l) } else { "" },
-            raw_start: adj_s, raw_end: adj_e, edited: false,
+            raw_start: raw_s, raw_end: adj_e, edited: false,
             line_start, line_span, height_px: est_h, content_rev: 1,
         }
         d.next_id += 1u64
@@ -757,26 +757,17 @@ pub fn resolve_image_path(src: str, doc_path: str) -> str {
 }
 
 pub fn serialize(d: Doc) -> str {
-    if d.format == FMT_TXT || d.format == FMT_YAML {
-        let out_txt: str = ""
-        for i in 0..d.blocks.len() {
-            if i > 0 { out_txt.push("\n") }
-            let b = d.blocks[i]
-            if !b.edited && b.raw_end <= d.source.len() && b.raw_end >= b.raw_start {
-                out_txt.push(d.source[b.raw_start..b.raw_end])
-            } else {
-                out_txt.push(b.plain)
-            }
-        }
-        if d.source.ends_with("\n") { out_txt.push("\n") }
-        return out_txt
+    let all_clean = true
+    for i in 0..d.blocks.len() {
+        if d.blocks[i].edited { all_clean = false; break }
     }
+    if all_clean { return d.source.clone() }
+
     let out: str = ""
-    if !d.frontmatter.is_empty() {
-        out.push(d.frontmatter)
-        out.push("\n\n")
-    }
     let n = d.blocks.len()
+    if n == 0u64 { return d.source.clone() }
+    let first_s = std.num.min(d.blocks[0u64].raw_start, d.source.len())
+    out.push(d.source[0..first_s])
     for i in 0..n {
         let b = d.blocks[i]
         if !b.edited && b.raw_end > b.raw_start && b.raw_end <= d.source.len() {
@@ -785,9 +776,17 @@ pub fn serialize(d: Doc) -> str {
             out.push(serialize_block_body(b))
         }
         if i + 1u64 < n {
-            let next_b = d.blocks[i + 1u64]
-            if b.kind == KIND_LI && next_b.kind == KIND_LI { out.push("\n") }
-            else { out.push("\n\n") }
+            let next_s = std.num.min(d.blocks[i + 1u64].raw_start, d.source.len())
+            let cur_e = std.num.min(b.raw_end, d.source.len())
+            if next_s >= cur_e {
+                out.push(d.source[cur_e..next_s])
+            } else if b.kind == KIND_LI && d.blocks[i + 1u64].kind == KIND_LI {
+                out.push("\n")
+            } else {
+                out.push("\n\n")
+            }
+        } else if d.source.ends_with("\n") {
+            out.push("\n")
         }
     }
     out
@@ -998,4 +997,57 @@ pub fn total_height(d: Doc, block_gap: f32) -> f32 {
     let n = d.blocks.len()
     if n == 0 { return 40.0 }
     prefix_y(d, n) + block_gap * n.to_f32() + 16.0
+}
+
+test "detect_format supports md txt yaml yml" {
+    assert(detect_format("a.md") == FMT_MD)
+    assert(detect_format("notes.TXT") == FMT_TXT)
+    assert(detect_format("config.yaml") == FMT_YAML)
+    assert(detect_format("ci.YML") == FMT_YAML)
+}
+
+test "GFM table exact cells and verbatim serialize" {
+    provide { ffi.Native } {
+    let src = "# 标题\n\n| 名称 | 数值 |\n| :--- | ---: |\n| Alpha | 100 |\n"
+        let d = parse(src, "t.md")
+        assert(d.blocks.len() == 2u64)
+        let tb = d.blocks[1u64]
+        assert(tb.kind == KIND_TABLE)
+        assert(tb.rows == 2u32)
+        assert(tb.cols == 2u32)
+        assert(tb.cells[2u64].plain == "Alpha")
+        assert(tb.alignments[0u64] == 1u32)
+        assert(tb.alignments[1u64] == 3u32)
+        assert(serialize(d) == src)
+    }
+}
+
+test "HTML table colspan and frontmatter verbatim" {
+    provide { ffi.Native } {
+    let src = "---\ntitle: 测试\n---\n\n<table><tr><th colspan=\"2\">合并表头</th></tr></table>\n"
+        let d = parse(src, "h.md")
+        assert(d.frontmatter.contains("title"))
+        let found = false
+        for bi in 0..d.blocks.len() {
+            if d.blocks[bi].kind == KIND_TABLE {
+                found = true
+                assert(d.blocks[bi].cells[0u64].colspan == 2u32)
+            }
+        }
+        assert(found)
+        assert(serialize(d) == src)
+    }
+}
+
+test "TXT YAML line numbers and verbatim" {
+    provide { ffi.Native } {
+    let yaml_src = "name: sudu\nversion: 1.2.3\n"
+        let d = parse(yaml_src, "demo.yaml")
+        assert(d.format == FMT_YAML)
+        assert(serialize(d) == yaml_src)
+        let txt_src = "第一行\n第二行\n第三行\n"
+        let dt = parse(txt_src, "a.txt")
+        assert(dt.format == FMT_TXT)
+        assert(dt.blocks[2u64].line_start == 3u64)
+    }
 }

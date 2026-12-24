@@ -208,3 +208,17 @@ pub fn to_json(s: Session) -> str {
     let mx: bool = s.maximized
     "{\n  \"last_path\": ${last},\n  \"scroll_ratio\": ${s.scroll_ratio},\n  \"theme_idx\": ${s.theme_idx},\n  \"font_scale\": ${s.font_scale},\n  \"width_mode\": ${s.width_mode},\n  \"sidebar_open\": ${sb},\n  \"body_font\": ${body},\n  \"code_font\": ${code},\n  \"window_size\": [${s.win_w}, ${s.win_h}],\n  \"maximized\": ${mx},\n  \"lang\": ${s.lang},\n  \"show_line_numbers\": ${nl},\n  \"auto_save\": ${au},\n  \"offline\": ${of}\n}\n"
 }
+
+test "Session JSON roundtrip preserves settings" {
+    let s0 = default_session()
+    s0.theme_idx = 4u64
+    s0.lang = 1u64
+    s0.show_line_numbers = true
+    s0.last_path = "D:\\docs\\测试.md"
+    let js = to_json(s0)
+    let s1 = parse_json_str(js)
+    assert(s1.theme_idx == 4u64)
+    assert(s1.lang == 1u64)
+    assert(s1.show_line_numbers == true)
+    assert(s1.last_path == s0.last_path)
+}
