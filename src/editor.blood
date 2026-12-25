@@ -447,6 +447,8 @@ fn insert_text_no_sel(ed_in: Editor, d_in: doc.Doc, text: str) -> (doc.Doc, Edit
             last_block = mutate_unit(cur_b, 0u32, 0u64, old_txt.len(), "${parts[1]}${tail_text}")
             last_block.list_num = cur_b.list_num + 1u32
         }
+    } else if cur_b.kind == doc.KIND_H && tail_text.is_empty() {
+        last_block = doc.make_block(mut d, doc.KIND_P, "${parts[parts.len() - 1u64]}")
     } else {
         last_block = mutate_unit(cur_b, 0u32, 0u64, old_txt.len(), "${parts[parts.len() - 1u64]}${tail_text}")
         last_block.bullet = 0u32
@@ -1229,7 +1231,17 @@ test "Editor insert undo redo roundtrip" {
 
 pub fn insert_text_inplace(mut d: doc.Doc, mut ed: editor.Editor, text_in: str) {
     let text = text_in.replace("\r\n", "\n").replace("\r", "\n")
-    if text.is_empty() || d.blocks.is_empty() { return }
+    if text.is_empty() { return }
+    if d.blocks.is_empty() {
+        let empty_b = doc.make_block(mut d, doc.KIND_P, "")
+        empty_b.edited = false
+        empty_b.raw_start = 0u64
+        empty_b.raw_end = 0u64
+        d.blocks.push(move empty_b)
+        doc.rebuild_heights_fen(mut d)
+        ed.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        ed.anchor = clear_anchor(ed.caret)
+    }
     ed.caret = clamp_pos(d, ed.caret)
     if has_selection(ed) {
         // Fallback to existing general pair logic only for complex selections
@@ -1654,5 +1666,30 @@ test "edited CRLF document serializes verbatim except edited block" {
         let out = doc.serialize(d)
         let expect = "---\r\ntitle: T\r\n---\r\n\r\n# 标题\r\n\r\n正文 **粗体** 新尾部\r\n\r\n结尾\r\n"
         assert(out == expect)
+    }
+}
+
+test "editing an empty 0-byte markdown doc inserts and undoes cleanly" {
+    provide { ffi.Native } {
+        let d = doc.parse("", "empty.md")
+        let ed = Editor.new()
+        assert(d.blocks.is_empty())
+        insert_text_inplace(mut d, mut ed, "你好世界")
+        assert(d.blocks.len() == 1u64)
+        assert(d.blocks[0u64].plain == "你好世界")
+        assert(doc.serialize(d) == "你好世界")
+        undo_inplace(mut d, mut ed)
+        assert(doc.serialize(d).is_empty())
+        let d2 = doc.parse("", "empty2.md")
+        let ed2 = Editor.new()
+        insert_text_inplace(mut d2, mut ed2, "#")
+        insert_text_inplace(mut d2, mut ed2, " ")
+        insert_text_inplace(mut d2, mut ed2, "标题")
+        insert_text_inplace(mut d2, mut ed2, "\n")
+        insert_text_inplace(mut d2, mut ed2, "正文")
+        assert(d2.blocks.len() == 2u64)
+        assert(d2.blocks[0u64].kind == doc.KIND_H && d2.blocks[0u64].level == 1u32)
+        assert(d2.blocks[1u64].kind == doc.KIND_P && d2.blocks[1u64].plain == "正文")
+        assert(doc.serialize(d2) == "# 标题\n\n正文")
     }
 }

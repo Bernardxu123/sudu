@@ -98,6 +98,7 @@ pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi
     let doc_local_y = (wy - app.HEADER_H) + a.viewport_y
     let local_x = wx - origin_x
     if doc_local_y < 0.0 { return editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 } }
+    if a.doc.blocks.is_empty() { return editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 } }
     let bi = doc.block_at_y(a.doc, doc_local_y, layout.BLOCK_GAP)
     if bi >= a.doc.blocks.len() { bi = a.doc.blocks.len() - 1u64 }
     // Materialize target block so DirectWrite layout exists for exact hit test

@@ -396,6 +396,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
                 return
             }
             if vk == 0x41u32 {
+                if a.doc.blocks.is_empty() { return }
                 a.editor.anchor = editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 }
                 let last_b = a.doc.blocks.len() - 1u64
                 a.editor.caret = editor.Pos { block: last_b, cell: 0u32, offset: a.doc.blocks[last_b].plain.len().to_u32() }
@@ -537,6 +538,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
         }
         if vk == 0x24u32 || vk == 0x23u32 {
             // Home / End within block line approximated by block start/end; Ctrl+Home/End handled at top of ctrl branch? Add here:
+            if a.doc.blocks.is_empty() { return }
             let b = a.doc.blocks[a.editor.caret.block]
             a.editor.caret.offset = if vk == 0x24u32 { 0u32 } else { b.plain.len().to_u32() }
             if !shift { a.editor.anchor = editor.clear_anchor(a.editor.caret) }

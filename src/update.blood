@@ -326,7 +326,16 @@ pub fn set_editing(mut a: app.App, on: bool) needs { ffi.Native, std.sys.Fs, std
     a.quick_open = false
     a.about_open = false
     a.preedit = "".clone()
-    if on && a.editor.caret.block >= a.doc.blocks.len() {
+    if on && a.doc.blocks.is_empty() {
+        let nb = doc.make_block(mut a.doc, doc.KIND_P, "")
+        nb.edited = false
+        nb.raw_start = 0u64
+        nb.raw_end = 0u64
+        a.doc.blocks.push(move nb)
+        doc.rebuild_heights_fen(mut a.doc)
+        a.editor.caret = editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        a.editor.anchor = editor.clear_anchor(a.editor.caret)
+    } else if on && a.editor.caret.block >= a.doc.blocks.len() {
         a.editor.caret = editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 }
     }
     a.doc_rev += 1u64
