@@ -24,6 +24,7 @@ pub struct Block {
     pub edited: bool,
     pub line_start: u64,
     pub line_span: u64,
+    pub code_fence_lines: u32,
     pub height_px: f32,
     pub content_rev: u64,
 }
@@ -103,7 +104,7 @@ fn base_block(id: u64, plain: str) -> Block {
         cells: [], rows: 0, cols: 0, alignments: [],
         is_html_table: false, img_src: "", img_alt: "",
         raw_start: 0, raw_end: 0, edited: true, line_start: 1, line_span: 1,
-        height_px: 36.0, content_rev: 1,
+        code_fence_lines: 0u32, height_px: 36.0, content_rev: 1,
     }
 }
 
@@ -314,6 +315,7 @@ pub fn make_block(mut d: Doc, kind: u32, plain: str) -> Block {
     b.edited = true
     b.runs = [Run { text: plain.clone(), flags: if kind == KIND_CODE { 4u32 } else { 0u32 }, link: "" }]
     b.height_px = if kind == KIND_CODE { 80.0 } else { 36.0 }
+    b.code_fence_lines = if kind == KIND_CODE { 1u32 } else { 0u32 }
     b
 }
 
@@ -341,19 +343,21 @@ pub fn merge_runs(runs: [Run]) -> Vec<Run> {
 
 pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
     let fmt = detect_format(path)
-    let src = source_in.clone()
-    if src.starts_with("\u{feff}") { src = src[3..].clone() }
+    let raw_src = source_in.clone()
+    let bom: u64 = if raw_src.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+    let src = if bom > 0u64 { raw_src[bom..].clone() } else { raw_src.clone() }
     if fmt != FMT_MD {
         let d = Doc {
-            path: path.clone(), format: fmt, source: src.clone(), frontmatter: "", blocks: [], headings: [],
+            path: path.clone(), format: fmt, source: raw_src.clone(), frontmatter: "", blocks: [], headings: [],
             words: 0, lines: 1, rev: 1, next_id: 1, heights_fen: [],
         }
-        return parse_lines_mode(move d, src)
+        return parse_lines_mode(move d, raw_src, bom)
     }
     let d = Doc {
-        path: path.clone(), format: fmt, source: src.clone(), frontmatter: "", blocks: [], headings: [],
+        path: path.clone(), format: fmt, source: raw_src.clone(), frontmatter: "", blocks: [], headings: [],
         words: 0, lines: 1, rev: 1, next_id: 1, heights_fen: [],
     }
+    let full: [u8] = raw_src
     let bytes: [u8] = src
     let h = ffi.Native.md_parse(bytes, 1u64)
     if h == 0u64 { return d }
@@ -389,11 +393,14 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
         if fe > fs { d.frontmatter = std.text.from_utf8_lossy(bytes[fs..fe]).trim().clone() }
     }
 
+    // nl_offsets[k] = byte offset in the full source where physical line k+1 starts (nl_offsets[0] == 0).
+    // Every line number is derived from this table so it always matches real source lines (LF or CRLF, BOM or not).
     let nl_offsets: Vec<u64> = [0u64]
-    for k in 0..bytes.len() {
-        if bytes[k] == 10u8 { nl_offsets.push(k + 1u64) }
+    for k in 0..full.len() {
+        if full[k] == 10u8 { nl_offsets.push(k + 1u64) }
     }
     d.lines = nl_offsets.len()
+    let total_lines = nl_offsets.len()
 
     let braw: [u8] = bbuf
     let sraw: [u8] = sbuf
@@ -406,14 +413,25 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
     d.blocks = fresh_blocks
     d.headings = fresh_heads
     let block_total = std.num.min(info.block_count, braw.len() / 64u64)
+    // First physical line not consumed by any earlier block (used to locate rules / empty code fences).
+    let scan_line: u64 = 1u64
+    if info.fm_end > info.fm_start && info.fm_end > 0u64 {
+        let fm_last = std.num.min(bom + info.fm_end, full.len())
+        if fm_last > 0u64 { scan_line = line_no_of(nl_offsets, fm_last - 1u64) + 1u64 }
+    }
+    let prev_end_line: u64 = 0u64
+    let prev_is_setext_h = false
     for bi in 0..block_total {
         let bo = bi * 64u64
         let kind = rd_u32(braw, bo)
         let level = rd_u32(braw, bo + 4u64)
         let flags = rd_u32(braw, bo + 8u64)
         let number = rd_u32(braw, bo + 12u64)
-        let raw_s = std.num.min(rd_u32(braw, bo + 16u64).to_u64(), bytes.len())
-        let raw_e = std.num.min(rd_u32(braw, bo + 20u64).to_u64(), bytes.len())
+        // Native offsets are relative to the BOM-stripped source; add `bom` when indexing the full source.
+        let raw_s_n = std.num.min(rd_u32(braw, bo + 16u64).to_u64(), bytes.len())
+        let raw_e_in = std.num.min(rd_u32(braw, bo + 20u64).to_u64(), bytes.len())
+        let code_empty_native = kind == KIND_CODE && raw_e_in <= raw_s_n
+        let raw_e_n = std.num.max(raw_e_in, raw_s_n)
         let text_s = rd_u32(braw, bo + 24u64)
         let text_l = rd_u32(braw, bo + 28u64)
         let span_s = rd_u32(braw, bo + 32u64)
@@ -423,9 +441,8 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
         let table_rows = rd_u32(braw, bo + 48u64)
         let bullet_v = rd_u32(braw, bo + 60u64)
 
-        if raw_e < raw_s { raw_e = raw_s }
-        let adj_s = raw_s
-        let adj_e = raw_e
+        let adj_s = raw_s_n
+        let adj_e = raw_e_n
         if kind != KIND_CODE && kind != KIND_RULE && kind != KIND_TABLE {
             let p = adj_s
             while p < adj_e && (bytes[p] == 32u8 || bytes[p] == 9u8) { p += 1u64 }
@@ -452,16 +469,65 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
             }
         }
 
-        let llo: u64 = 0
-        let lhi: u64 = nl_offsets.len()
-        while llo + 1u64 < lhi {
-            let m = (llo + lhi) / 2u64
-            if nl_offsets[m] <= raw_s { llo = m } else { lhi = m }
+        let raw_s_abs = std.num.min(adj_s + bom, full.len())
+        let raw_e_abs = std.num.min(adj_e + bom, full.len())
+        let line_start = line_no_of(nl_offsets, raw_s_abs)
+        let line_span = if raw_e_abs > raw_s_abs { line_no_of(nl_offsets, raw_e_abs - 1u64) - line_start + 1u64 } else { 1u64 }
+        let code_fence_lines: u32 = 0u32
+
+        if kind == KIND_RULE {
+            // Native leaves rule blocks with src_start == src_end == 0; locate the thematic break line by scanning.
+            let cand = std.num.max(scan_line, 1u64)
+            let found_ln: u64 = 0u64
+            while cand <= total_lines {
+                let ls = nl_offsets[cand - 1u64]
+                let le = line_end_of(full, nl_offsets, cand)
+                if is_hr_line(full, ls, le) {
+                    let skip_underline = prev_is_setext_h && cand == prev_end_line + 1u64 && is_pure_dash_line(full, ls, le)
+                    if !skip_underline { found_ln = cand; break }
+                }
+                cand += 1u64
+            }
+            if found_ln > 0u64 {
+                raw_s_abs = nl_offsets[found_ln - 1u64]
+                raw_e_abs = line_end_of(full, nl_offsets, found_ln)
+                line_start = found_ln
+                line_span = 1u64
+            }
+        } else if kind == KIND_CODE {
+            if code_empty_native {
+                // Empty fenced code block: native gives no text offsets, so find the opening fence line from scan_line.
+                let fl = find_next_fence_line(full, nl_offsets, scan_line)
+                if fl > 0u64 {
+                    raw_s_abs = nl_offsets[fl - 1u64]
+                    raw_e_abs = line_end_of(full, nl_offsets, fl)
+                    line_start = fl
+                    line_span = 1u64
+                    code_fence_lines = 1u32
+                    let cl = find_next_fence_line(full, nl_offsets, fl + 1u64)
+                    if cl > 0u64 {
+                        raw_e_abs = line_end_of(full, nl_offsets, cl)
+                        line_span = cl - fl + 1u64
+                    }
+                }
+            } else {
+                // Content starts on `first_ln`; for fenced blocks the opening fence is the previous line.
+                let first_ln = line_no_of(nl_offsets, raw_s_abs)
+                if first_ln >= 2u64 && first_ln - 1u64 >= scan_line && is_fence_line_at(full, nl_offsets, first_ln - 1u64) {
+                    code_fence_lines = 1u32
+                    line_start = first_ln - 1u64
+                    raw_s_abs = nl_offsets[line_start - 1u64]
+                    let last_ln = line_no_of(nl_offsets, raw_e_abs - 1u64)
+                    let close_ln = last_ln + 1u64
+                    if close_ln <= total_lines && is_fence_line_at(full, nl_offsets, close_ln) {
+                        raw_e_abs = line_end_of(full, nl_offsets, close_ln)
+                        line_span = close_ln - line_start + 1u64
+                    } else {
+                        line_span = last_ln - line_start + 1u64
+                    }
+                }
+            }
         }
-        let line_start = llo + 1u64
-        let l2 = llo + 1u64
-        while l2 < nl_offsets.len() && nl_offsets[l2] <= raw_e { l2 += 1u64 }
-        let line_span = std.num.max(l2, line_start) - line_start + 1u64
 
         let est_lines = std.num.max(1.0, text_l.to_f32() / 60.0)
         let est_h: f32 = match kind {
@@ -485,16 +551,20 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
             is_html_table: is_html_tbl,
             img_src: if kind == KIND_IMG { link_cstr(lpool, flags) } else { "" },
             img_alt: if kind == KIND_IMG { pool_str(tpool, text_s, text_l) } else { "" },
-            raw_start: raw_s, raw_end: adj_e, edited: false,
-            line_start, line_span, height_px: est_h, content_rev: 1,
+            raw_start: raw_s_abs, raw_end: raw_e_abs, edited: false,
+            line_start, line_span, code_fence_lines, height_px: est_h, content_rev: 1,
         }
         d.next_id += 1u64
 
         if kind == KIND_CODE {
+            let cp = blk.plain
+            if cp.ends_with("\n") { blk.plain = cp[..(cp.len() - 1u64)].clone() }
             blk.runs = [Run { text: blk.plain.clone(), flags: 4u32, link: "" }]
         } else if kind == KIND_TABLE {
             let alignments: Vec<u32> = []
             for _c in 0..blk.cols { alignments.push(0u32) }
+            // Native table-cell spans use offsets in the "\n"-joined plain of all cells; track each cell's base.
+            let cell_base: u64 = 0u64
             for ci in 0..extra_c {
                 let co = (extra_s.to_u64() + ci.to_u64()) * 48u64
                 if co + 48u64 > craw.len() { break }
@@ -509,20 +579,26 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
                 let css = rd_u32(craw, co + 32u64)
                 let csc = rd_u32(craw, co + 36u64)
                 let cell_plain = pool_str(tpool, cts, ctl)
-                let cell_runs = spans_to_runs(sraw, css, csc, cell_plain, lpool)
+                let cell_len = cell_plain.len()
+                let cell_runs = spans_to_runs(sraw, css, csc, cell_plain, lpool, cell_base)
                 if ccol < blk.cols && calign != 0u32 {
                     alignments[ccol.to_u64()] = calign
                 }
                 blk.cells.push(Cell { row: crow, col: ccol, colspan: ccs, rowspan: crs, header: chdr, align: calign, plain: cell_plain, runs: cell_runs })
+                cell_base += cell_len + 1u64
             }
             blk.alignments = alignments
         } else {
-            blk.runs = spans_to_runs(sraw, span_s, span_c, blk.plain, lpool)
+            blk.runs = spans_to_runs(sraw, span_s, span_c, blk.plain, lpool, 0u64)
             if blk.runs.is_empty() && !blk.plain.is_empty() {
                 blk.runs.push(Run { text: blk.plain.clone(), flags: 0, link: "" })
             }
         }
         d.blocks.push(blk)
+        let end_ln = if raw_e_abs > raw_s_abs { line_no_of(nl_offsets, raw_e_abs - 1u64) } else { line_start }
+        scan_line = end_ln + 1u64
+        prev_end_line = end_ln
+        prev_is_setext_h = kind == KIND_H && !is_atx_heading_line(full, nl_offsets, line_start)
     }
 
     rebuild_all_words(mut d)
@@ -531,7 +607,97 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
     d
 }
 
-fn parse_lines_mode(move d: Doc, src: str) -> Doc {
+// 1-based physical line number containing byte offset `pos` (largest k with nl_offsets[k] <= pos, plus one).
+fn line_no_of(nl_offsets: [u64], pos: u64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = nl_offsets.len()
+    while lo + 1u64 < hi {
+        let m = (lo + hi) / 2u64
+        if nl_offsets[m] <= pos { lo = m } else { hi = m }
+    }
+    lo + 1u64
+}
+
+// Exclusive end offset of the content of 1-based line `line_no` (before '\n', '\r' or EOF).
+fn line_end_of(b: [u8], nl_offsets: [u64], line_no: u64) -> u64 {
+    if line_no == 0u64 || line_no > nl_offsets.len() { return 0u64 }
+    let s = nl_offsets[line_no - 1u64]
+    let e = if line_no < nl_offsets.len() { nl_offsets[line_no] - 1u64 } else { b.len() }
+    if e > s && e <= b.len() && b[e - 1u64] == 13u8 { e - 1u64 } else { e }
+}
+
+// True when the line (after up to 3 leading spaces) begins a ``` or ~~~ code fence.
+fn is_fence_line_at(b: [u8], nl_offsets: [u64], line_no: u64) -> bool {
+    if line_no == 0u64 || line_no > nl_offsets.len() { return false }
+    let e = line_end_of(b, nl_offsets, line_no)
+    let i = nl_offsets[line_no - 1u64]
+    let ind: u64 = 0u64
+    while i < e && b[i] == 32u8 && ind < 3u64 { i += 1u64; ind += 1u64 }
+    if i + 2u64 >= e { return false }
+    let c = b[i]
+    if c != 96u8 && c != 126u8 { return false }
+    b[i + 1u64] == c && b[i + 2u64] == c
+}
+
+// 1-based line number of the next fence line at or after `start_line`, or 0 when none exists.
+fn find_next_fence_line(b: [u8], nl_offsets: [u64], start_line: u64) -> u64 {
+    let ln = std.num.max(start_line, 1u64)
+    let total = nl_offsets.len()
+    while ln <= total {
+        if is_fence_line_at(b, nl_offsets, ln) { return ln }
+        ln += 1u64
+    }
+    0u64
+}
+
+// Thematic break line: up to 3 leading spaces, then 3+ of the same '-', '*' or '_' with optional spaces/tabs.
+fn is_hr_line(b: [u8], s: u64, e: u64) -> bool {
+    let i = s
+    let ind: u64 = 0u64
+    while i < e && b[i] == 32u8 && ind < 4u64 { i += 1u64; ind += 1u64 }
+    if i >= e || ind >= 4u64 { return false }
+    let ch = b[i]
+    if ch != 45u8 && ch != 42u8 && ch != 95u8 { return false }
+    let cnt: u64 = 0u64
+    while i < e {
+        let c = b[i]
+        if c == ch { cnt += 1u64 }
+        else if c == 32u8 || c == 9u8 { }
+        else { return false }
+        i += 1u64
+    }
+    cnt >= 3u64
+}
+
+// Setext heading underline made only of '-' (no internal spaces).
+fn is_pure_dash_line(b: [u8], s: u64, e: u64) -> bool {
+    let i = s
+    let ind: u64 = 0u64
+    while i < e && (b[i] == 32u8 || b[i] == 9u8) && ind < 3u64 { i += 1u64; ind += 1u64 }
+    let cnt: u64 = 0u64
+    while i < e && b[i] == 45u8 { cnt += 1u64; i += 1u64 }
+    if cnt == 0u64 { return false }
+    while i < e {
+        if b[i] != 32u8 && b[i] != 9u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+// True when the line is an ATX heading ("# " ... "###### "), as opposed to a setext heading text line.
+fn is_atx_heading_line(b: [u8], nl_offsets: [u64], line_no: u64) -> bool {
+    if line_no == 0u64 || line_no > nl_offsets.len() { return false }
+    let e = line_end_of(b, nl_offsets, line_no)
+    let i = nl_offsets[line_no - 1u64]
+    let ind: u64 = 0u64
+    while i < e && b[i] == 32u8 && ind < 3u64 { i += 1u64; ind += 1u64 }
+    let hs: u64 = 0u64
+    while i < e && b[i] == 35u8 && hs < 7u64 { i += 1u64; hs += 1u64 }
+    if hs == 0u64 || hs > 6u64 { return false }
+    i >= e || b[i] == 32u8 || b[i] == 9u8
+}
+
+fn parse_lines_mode(move d: Doc, src: str, bom: u64) -> Doc {
     let b: [u8] = src
     let n = b.len()
     let pos: u64 = 0
@@ -540,8 +706,9 @@ fn parse_lines_mode(move d: Doc, src: str) -> Doc {
         let le = pos
         while le < n && b[le] != 10u8 { le += 1u64 }
         let trim_end = le
-        if trim_end > pos && b[trim_end - 1] == 13u8 { trim_end -= 1u64 }
-        let content = src[pos..trim_end].clone()
+        if trim_end > pos && b[trim_end - 1u64] == 13u8 { trim_end -= 1u64 }
+        let cstart = if line_no == 1u64 { std.num.min(pos + bom, trim_end) } else { pos }
+        let content = src[cstart..trim_end].clone()
         let runs: Vec<Run> = []
         if d.format == FMT_YAML && content.len() > 0 {
             let cb: [u8] = content
@@ -587,10 +754,11 @@ fn parse_lines_mode(move d: Doc, src: str) -> Doc {
         blk.runs = runs
         blk.plain = content.clone()
         blk.edited = false
-        blk.raw_start = pos
+        blk.raw_start = cstart
         blk.raw_end = trim_end
         blk.line_start = line_no
-        blk.line_span = 1
+        blk.line_span = 1u64
+        blk.code_fence_lines = 0u32
         blk.height_px = if content.is_empty() { 20.0 } else { 33.0 }
         d.blocks.push(blk)
         if le >= n { break }
@@ -598,7 +766,7 @@ fn parse_lines_mode(move d: Doc, src: str) -> Doc {
         line_no += 1u64
     }
     d.source = src.clone()
-    d.lines = std.num.max(line_no - 1u64, 1u64)
+    d.lines = std.num.max(d.blocks.len(), 1u64)
     rebuild_all_words(mut d)
     rebuild_heights_fen(mut d)
     d
@@ -774,29 +942,96 @@ pub fn serialize(d: Doc) -> str {
     let out: str = ""
     let n = d.blocks.len()
     if n == 0u64 { return d.source.clone() }
-    let first_s = std.num.min(d.blocks[0u64].raw_start, d.source.len())
-    out.push(d.source[0..first_s])
+    let slen = d.source.len()
+    // Source cursor: everything before `src_pos` of the original document has already been emitted.
+    // Blocks still anchored to their original [raw_start, raw_end) replace that slice; newly created blocks
+    // (raw_start == raw_end == 0) are emitted between them with a block separator instead of touching source.
+    let src_pos: u64 = 0
     for i in 0..n {
         let b = d.blocks[i]
-        if !b.edited && b.raw_end > b.raw_start && b.raw_end <= d.source.len() {
-            out.push(d.source[b.raw_start..b.raw_end])
+        let anchored = b.raw_end > b.raw_start && b.raw_end <= slen
+        if anchored {
+            let rs = std.num.min(b.raw_start, slen)
+            let re = std.num.min(b.raw_end, slen)
+            if rs >= src_pos {
+                out.push(d.source[src_pos..rs])
+            } else if i > 0u64 {
+                let pb = d.blocks[i - 1u64]
+                if pb.kind == KIND_LI && b.kind == KIND_LI { out.push("\n") } else { out.push("\n\n") }
+            }
+            if !b.edited {
+                out.push(d.source[rs..re])
+            } else {
+                out.push(serialize_block_body(b))
+            }
+            if re > src_pos { src_pos = re }
         } else {
+            if i > 0u64 {
+                let pb = d.blocks[i - 1u64]
+                if pb.kind == KIND_LI && b.kind == KIND_LI { out.push("\n") } else { out.push("\n\n") }
+            }
             out.push(serialize_block_body(b))
         }
-        if i + 1u64 < n {
-            let next_s = std.num.min(d.blocks[i + 1u64].raw_start, d.source.len())
-            let cur_e = std.num.min(b.raw_end, d.source.len())
-            if next_s >= cur_e {
-                out.push(d.source[cur_e..next_s])
-            } else if b.kind == KIND_LI && d.blocks[i + 1u64].kind == KIND_LI {
-                out.push("\n")
-            } else {
-                out.push("\n\n")
-            }
-        } else if d.source.ends_with("\n") {
-            out.push("\n")
-        }
     }
+    if src_pos < slen {
+        out.push(d.source[src_pos..])
+    }
+    out
+}
+
+fn html_escape_text(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == 38u8 { out.push_str("&amp;") }
+        else if c == 60u8 { out.push_str("&lt;") }
+        else if c == 62u8 { out.push_str("&gt;") }
+        else if c == 10u8 { out.push_str("<br>") }
+        else if c != 13u8 { out.push_byte(c) }
+        i += 1u64
+    }
+    out.to_str() catch { std.Malformed { .. } => "".clone() }
+}
+
+fn serialize_html_table(b: Block) -> str {
+    let out: str = "<table>\n"
+    let row_count = std.num.max(b.rows.to_u64(), 1u64)
+    for ci in 0..b.cells.len() {
+        let rr = b.cells[ci].row.to_u64() + 1u64
+        if rr > row_count { row_count = rr }
+    }
+    for r in 0..row_count {
+        let idxs: Vec<u64> = []
+        for ci in 0..b.cells.len() {
+            if b.cells[ci].row.to_u64() == r { idxs.push(ci) }
+        }
+        if idxs.len() == 0u64 { continue }
+        // sort cells of this row by column
+        for i in 1..idxs.len() {
+            let j = i
+            while j > 0u64 && b.cells[idxs[j - 1u64]].col > b.cells[idxs[j]].col {
+                let tmp = idxs[j - 1u64]
+                idxs[j - 1u64] = idxs[j]
+                idxs[j] = tmp
+                j -= 1u64
+            }
+        }
+        out.push("  <tr>")
+        for k in 0..idxs.len() {
+            let c = b.cells[idxs[k]]
+            let tag = if c.header { "th" } else { "td" }
+            out.push("<${tag}")
+            if c.colspan > 1u32 { out.push(" colspan=\"${c.colspan}\"") }
+            if c.rowspan > 1u32 { out.push(" rowspan=\"${c.rowspan}\"") }
+            out.push(">")
+            out.push(html_escape_text(c.plain))
+            out.push("</${tag}>")
+        }
+        out.push("</tr>\n")
+    }
+    out.push("</table>")
     out
 }
 
@@ -840,7 +1075,8 @@ pub fn serialize_block_body(b: Block) -> str {
             "![${alt}](${b.img_src})"
         }
         KIND_TABLE => {
-            if b.is_html_table || b.cols == 0 { return b.plain.clone() }
+            if b.is_html_table { return serialize_html_table(b) }
+            if b.cols == 0 { return b.plain.clone() }
             let out: str = ""
             for r in 0..b.rows {
                 out.push("|")
@@ -848,7 +1084,8 @@ pub fn serialize_block_body(b: Block) -> str {
                     let found_txt: str = ""
                     for ci in 0..b.cells.len() {
                         if b.cells[ci].row == r && b.cells[ci].col == c {
-                            found_txt = b.cells[ci].plain.replace("|", "\\|").replace("\n", "<br>")
+                            let cell_src: str = if b.cells[ci].runs.len() > 0u64 { serialize_runs(b.cells[ci].runs) } else { b.cells[ci].plain.clone() }
+                            found_txt = cell_src.replace("|", "\\|").replace("\n", "<br>")
                             break
                         }
                     }
@@ -943,7 +1180,9 @@ fn slugify(text: str) -> str {
     t.clone()
 }
 
-fn spans_to_runs(sraw: [u8], span_idx: u32, span_cnt: u32, plain_text: str, lpool: str) -> Vec<Run> {
+// `view_base` is subtracted from span offsets before clamping to `plain_text` (non-zero for table cells,
+// whose native spans are expressed in the joined plain of all cells).
+fn spans_to_runs(sraw: [u8], span_idx: u32, span_cnt: u32, plain_text: str, lpool: str, view_base: u64) -> Vec<Run> {
     let runs: Vec<Run> = []
     if plain_text.is_empty() { return runs }
     let cur_off: u64 = 0
@@ -951,13 +1190,15 @@ fn spans_to_runs(sraw: [u8], span_idx: u32, span_cnt: u32, plain_text: str, lpoo
     for k in 0..span_cnt.to_u64() {
         let base = (span_idx.to_u64() + k) * 24u64
         if base + 24u64 > sraw.len() { break }
-        let s = rd_u32(sraw, base).to_u64()
-        let e = rd_u32(sraw, base + 4u64).to_u64()
+        let s_abs = rd_u32(sraw, base).to_u64()
+        let e_abs = rd_u32(sraw, base + 4u64).to_u64()
         let f = rd_u32(sraw, base + 8u64)
         let doff = rd_u32(sraw, base + 12u64)
         let dlen = rd_u32(sraw, base + 16u64)
-        let cs = std.num.min(s, plen)
-        let ce = std.num.min(e, plen)
+        let s_loc = if s_abs > view_base { s_abs - view_base } else { 0u64 }
+        let e_loc = if e_abs > view_base { e_abs - view_base } else { 0u64 }
+        let cs = std.num.min(s_loc, plen)
+        let ce = std.num.min(e_loc, plen)
         if ce <= cs { continue }
         if cs > cur_off {
             runs.push(Run { text: plain_text[cur_off..cs].clone(), flags: 0, link: "" })
@@ -1057,5 +1298,158 @@ test "TXT YAML line numbers and verbatim" {
         let dt = parse(txt_src, "a.txt")
         assert(dt.format == FMT_TXT)
         assert(dt.blocks[2u64].line_start == 3u64)
+    }
+}
+
+fn count_newlines_before(src: str, upto: u64) -> u64 {
+    let b: [u8] = src
+    let lim = std.num.min(upto, b.len())
+    let cnt: u64 = 0
+    for i in 0..lim {
+        if b[i] == 10u8 { cnt += 1u64 }
+    }
+    cnt
+}
+
+// Independent oracle: recompute each block's physical start/end lines by counting '\n' in the source text.
+fn assert_block_lines(d: Doc, src: str) {
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        let expect = count_newlines_before(src, b.raw_start) + 1u64
+        assert(b.line_start == expect)
+        if b.raw_end > b.raw_start {
+            let end_ln = count_newlines_before(src, b.raw_end - 1u64) + 1u64
+            assert(b.line_span == end_ln - b.line_start + 1u64)
+        } else {
+            assert(b.line_span == 1u64)
+        }
+    }
+}
+
+test "line numbers match physical source lines for CRLF frontmatter code table" {
+    provide { ffi.Native } {
+        let src = "---\r\ntitle: 测试\r\nauthor: 素读\r\ndate: 2026-11-19\r\ntags:\r\n  - markdown\r\n  - 中文排版\r\n---\r\n\r\n# 标题\r\n\r\n第一段\r\n第二行\r\n\r\n\r\n## 二级标题\r\n\r\n- 列表一\r\n- 列表二\r\n\r\n> 引用内容\r\n\r\n| 名称 | 数值 |\r\n| --- | ---: |\r\n| Alpha | 100 |\r\n\r\n```rust\r\nlet a = 1;\r\nlet b = 2;\r\n```\r\n\r\n---\r\n\r\n结尾段落\r\n"
+        let d = parse(src, "sample.md")
+        assert(d.format == FMT_MD)
+        assert(serialize(d) == src)
+        assert_block_lines(d, src)
+        assert(d.frontmatter.contains("title"))
+        assert(d.blocks.len() == 10u64)
+        // heading is on physical line 10 (8 frontmatter lines + 1 blank line)
+        assert(d.blocks[0u64].kind == KIND_H && d.blocks[0u64].line_start == 10u64 && d.blocks[0u64].line_span == 1u64)
+        // paragraph spans lines 12..13
+        assert(d.blocks[1u64].kind == KIND_P && d.blocks[1u64].line_start == 12u64 && d.blocks[1u64].line_span == 2u64)
+        assert(d.blocks[2u64].kind == KIND_H && d.blocks[2u64].line_start == 16u64)
+        assert(d.blocks[3u64].kind == KIND_LI && d.blocks[3u64].line_start == 18u64)
+        assert(d.blocks[4u64].kind == KIND_LI && d.blocks[4u64].line_start == 19u64)
+        assert(d.blocks[5u64].kind == KIND_QUOTE && d.blocks[5u64].line_start == 21u64)
+        // table spans lines 23..25
+        assert(d.blocks[6u64].kind == KIND_TABLE && d.blocks[6u64].line_start == 23u64 && d.blocks[6u64].line_span == 3u64)
+        // fenced code: line_start is the opening fence line (27), content starts at 28, closing fence at 30
+        assert(d.blocks[7u64].kind == KIND_CODE && d.blocks[7u64].lang == "rust")
+        assert(d.blocks[7u64].line_start == 27u64 && d.blocks[7u64].line_span == 4u64)
+        assert(d.blocks[7u64].code_fence_lines == 1u32)
+        assert(d.blocks[7u64].plain == "let a = 1;\nlet b = 2;")
+        // thematic break at line 32 (native leaves rule offsets at zero; located from the source)
+        assert(d.blocks[8u64].kind == KIND_RULE && d.blocks[8u64].line_start == 32u64 && d.blocks[8u64].line_span == 1u64)
+        assert(d.blocks[9u64].kind == KIND_P && d.blocks[9u64].line_start == 34u64)
+    }
+}
+
+test "code block fence lines, indented code and empty fenced block" {
+    provide { ffi.Native } {
+        let src = "# H\n\n    indented one\n    indented two\n\n~~~js\nvar a = 1;\n~~~\n\n```\n```\n\n````\n```\ninner\n```\n````\n\nend\n"
+        let d = parse(src, "code.md")
+        assert(serialize(d) == src)
+        assert_block_lines(d, src)
+        assert(d.blocks.len() == 6u64)
+        // indented code: no fence, starts on its first content line 3, spans 2 lines
+        assert(d.blocks[1u64].kind == KIND_CODE && d.blocks[1u64].line_start == 3u64 && d.blocks[1u64].line_span == 2u64)
+        assert(d.blocks[1u64].code_fence_lines == 0u32)
+        assert(d.blocks[1u64].plain == "indented one\nindented two")
+        // tilde fence opens on line 6, content on 7, closes on 8
+        assert(d.blocks[2u64].kind == KIND_CODE && d.blocks[2u64].line_start == 6u64 && d.blocks[2u64].line_span == 3u64)
+        assert(d.blocks[2u64].code_fence_lines == 1u32 && d.blocks[2u64].lang == "js")
+        assert(d.blocks[2u64].plain == "var a = 1;")
+        // empty fenced block: fences on lines 10 and 11
+        assert(d.blocks[3u64].kind == KIND_CODE && d.blocks[3u64].line_start == 10u64 && d.blocks[3u64].line_span == 2u64)
+        assert(d.blocks[3u64].code_fence_lines == 1u32 && d.blocks[3u64].plain.is_empty())
+        // 4-backtick fence containing an inner ``` line: lines 13..17
+        assert(d.blocks[4u64].kind == KIND_CODE && d.blocks[4u64].line_start == 13u64 && d.blocks[4u64].line_span == 5u64)
+        assert(d.blocks[4u64].code_fence_lines == 1u32 && d.blocks[4u64].plain == "```\ninner\n```")
+        assert(d.blocks[5u64].kind == KIND_P && d.blocks[5u64].line_start == 19u64)
+    }
+}
+
+test "TXT and YAML line numbers keep blank lines aligned with real source lines" {
+    provide { ffi.Native } {
+        let txt = "第一行\r\n\r\n\r\n\r\n第五行\r\n\r\n第七行\r\n"
+        let dt = parse(txt, "note.txt")
+        assert(dt.format == FMT_TXT)
+        assert(dt.blocks.len() == 7u64 && dt.lines == 7u64)
+        assert(dt.blocks[0u64].line_start == 1u64 && dt.blocks[0u64].plain == "第一行")
+        assert(dt.blocks[1u64].line_start == 2u64 && dt.blocks[1u64].plain.is_empty())
+        assert(dt.blocks[2u64].line_start == 3u64 && dt.blocks[2u64].plain.is_empty())
+        assert(dt.blocks[3u64].line_start == 4u64 && dt.blocks[3u64].plain.is_empty())
+        assert(dt.blocks[4u64].line_start == 5u64 && dt.blocks[4u64].plain == "第五行")
+        assert(dt.blocks[5u64].line_start == 6u64 && dt.blocks[5u64].plain.is_empty())
+        assert(dt.blocks[6u64].line_start == 7u64 && dt.blocks[6u64].plain == "第七行")
+        assert(dt.blocks[4u64].line_span == 1u64)
+        assert(serialize(dt) == txt)
+        assert_block_lines(dt, txt)
+
+        // no trailing newline: last line keeps its real number and total line count
+        let txt2 = "a\n\n\nb"
+        let dt2 = parse(txt2, "b.txt")
+        assert(dt2.blocks.len() == 4u64 && dt2.lines == 4u64)
+        assert(dt2.blocks[3u64].line_start == 4u64 && dt2.blocks[3u64].plain == "b")
+        assert(serialize(dt2) == txt2)
+
+        let yaml = "# 配置\r\nname: sudu\r\n\r\n\r\nport: 8080\r\nlist:\r\n  - a\r\n  - b\r\n"
+        let dy = parse(yaml, "config.yaml")
+        assert(dy.format == FMT_YAML && dy.blocks.len() == 8u64 && dy.lines == 8u64)
+        assert(dy.blocks[0u64].line_start == 1u64)
+        assert(dy.blocks[1u64].line_start == 2u64 && dy.blocks[1u64].plain == "name: sudu")
+        assert(dy.blocks[2u64].line_start == 3u64 && dy.blocks[2u64].plain.is_empty())
+        assert(dy.blocks[4u64].line_start == 5u64 && dy.blocks[4u64].plain == "port: 8080")
+        assert(dy.blocks[7u64].line_start == 8u64 && dy.blocks[7u64].plain == "  - b")
+        assert_block_lines(dy, yaml)
+        assert(serialize(dy) == yaml)
+    }
+}
+
+test "BOM is preserved verbatim and does not shift line numbers" {
+    provide { ffi.Native } {
+        let md = "\u{feff}# Head\n\nBody\n"
+        let d = parse(md, "bom.md")
+        assert(d.blocks.len() == 2u64)
+        assert(d.blocks[0u64].kind == KIND_H && d.blocks[0u64].plain == "Head" && d.blocks[0u64].line_start == 1u64)
+        assert(d.blocks[1u64].plain == "Body" && d.blocks[1u64].line_start == 3u64)
+        assert(d.frontmatter.is_empty())
+        assert(serialize(d) == md)
+        let txt = "\u{feff}a\nb\n"
+        let dt = parse(txt, "bom.txt")
+        assert(dt.blocks.len() == 2u64 && dt.blocks[0u64].plain == "a" && dt.blocks[1u64].plain == "b")
+        assert(dt.blocks[0u64].line_start == 1u64 && dt.blocks[1u64].line_start == 2u64)
+        assert(serialize(dt) == txt)
+    }
+}
+
+test "HTML table edited serializes to standard table markup" {
+    provide { ffi.Native } {
+        let src = "intro\n\n<table><tr><th colspan=\"2\">A &amp; B</th></tr><tr><td rowspan=\"2\">x&lt;y</td><td>line1<br>line2</td></tr></table>\n\noutro\n"
+        let d = parse(src, "h.md")
+        assert(serialize(d) == src)
+        let tb = d.blocks[1u64]
+        assert(tb.kind == KIND_TABLE && tb.is_html_table)
+        assert(tb.cells.len() == 3u64)
+        let html = serialize_block_body(tb)
+        let expect_html = "<table>\n  <tr><th colspan=\"2\">A &amp; B</th></tr>\n  <tr><td rowspan=\"2\">x&lt;y</td><td>line1<br>line2</td></tr>\n</table>"
+        assert(html == expect_html)
+        // once the table is edited, serialize regenerates it from cells while other blocks stay verbatim
+        d.blocks[1u64].edited = true
+        let out = serialize(d)
+        let expect_doc = "intro\n\n<table>\n  <tr><th colspan=\"2\">A &amp; B</th></tr>\n  <tr><td rowspan=\"2\">x&lt;y</td><td>line1<br>line2</td></tr>\n</table>\n\noutro\n"
+        assert(out == expect_doc)
     }
 }
