@@ -244,8 +244,8 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
     // Code copy button hit (top-right inside code block)
     if b.kind == doc.KIND_CODE {
         let bx = cw - 76.0
-        if input.hit_rect(local_x, ly, bx, 6.0, 68.0, 24.0) {
-            ffi.Native.clipboard_set(a.win, b.plain)
+        if local_x >= bx - 6.0 && local_x <= bx + 74.0 && ly >= 4.0 && ly <= 40.0 {
+            let _ok = ffi.Native.clipboard_set(a.win, b.plain)
             a.copied_block = bi.to_i64()
             a.copied_at_ns = app.now_ns()
             return
@@ -254,8 +254,8 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
 
     // Checkbox click: marker offset x in [-22..+4] when line-number gutter offsets
     if b.kind == doc.KIND_LI && b.is_task {
-        let cb_x = -22.0
-        if input.hit_rect(local_x, ly, cb_x, 4.0, 24.0, 26.0) {
+        let cb_x = b.level.to_f32() * 18.0 - 2.0
+        if input.hit_rect(local_x, ly, cb_x, 2.0, 26.0, 28.0) {
             input.apply_edit_pair(mut a, editor.apply_checkbox_edit(a.editor, a.doc, bi))
             a.last_edit_ns = app.now_ns()
             return
@@ -293,7 +293,7 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
             if a.editor.anchor.offset == u32.MAX { a.editor.anchor = a.editor.caret }
             a.editor.caret = pos
         } else {
-            a.editor.anchor = editor.clear_anchor(pos)
+            a.editor.anchor = pos
             a.editor.caret = pos
         }
         a.dragging_sel = true
@@ -314,6 +314,10 @@ pub fn on_mouse_move(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys
     a.mouse_x = x
     a.mouse_y = y
     if a.dragging_sel {
+        if ffi.Native.left_button_down(a.win) == 0u64 {
+            on_mouse_up(mut a)
+            return
+        }
         // Extend selection continuously
         let pos = hit_doc_point(mut a, x, y)
         a.editor.caret = pos
@@ -323,15 +327,16 @@ pub fn on_mouse_move(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys
 }
 
 pub fn on_mouse_up(mut a: app.App) {
-    if a.dragging_sel && editor.pos_eq(a.editor.caret, a.editor.anchor) {
-        a.editor.anchor = editor.clear_anchor(a.editor.caret)
+    if a.dragging_sel {
+        if !editor.has_selection(a.editor) {
+            a.editor.anchor = editor.clear_anchor(a.editor.caret)
+        }
     }
     a.dragging_sel = false
 }
 
 fn start_read_selection(mut a: app.App, pos: editor.Pos, shift: bool) needs { ffi.Native } {
     let now = app.now_ns()
-    // Detect double / triple click by time and proximity
     let near = a.last_click_block == pos.block && abs_i64(a.last_click_offset.to_i64() - pos.offset.to_i64()) < 12i64
     if now - a.last_click_ns < 420_000_000u64 && near {
         a.click_count = if a.click_count >= 3u64 { 1u64 } else { a.click_count + 1u64 }
@@ -347,17 +352,16 @@ fn start_read_selection(mut a: app.App, pos: editor.Pos, shift: bool) needs { ff
         a.editor.caret = editor.Pos { block: pos.block, cell: pos.cell, offset: a.doc.blocks[pos.block].plain.len().to_u32() }
         a.dragging_sel = false
     } else if a.click_count == 2u64 {
-        let p = editor.Pos { block: pos.block, cell: pos.cell, offset: word_bounds_approx(a.doc.blocks[pos.block].plain, pos.offset).0.to_u32() }
-        let e = editor.Pos { block: pos.block, cell: pos.cell, offset: word_bounds_approx(a.doc.blocks[pos.block].plain, pos.offset).1.to_u32() }
-        a.editor.anchor = p
-        a.editor.caret = e
-        a.dragging_sel = true
+        let wb = word_bounds_approx(a.doc.blocks[pos.block].plain, pos.offset)
+        a.editor.anchor = editor.Pos { block: pos.block, cell: pos.cell, offset: wb.0.to_u32() }
+        a.editor.caret = editor.Pos { block: pos.block, cell: pos.cell, offset: wb.1.to_u32() }
+        a.dragging_sel = false
     } else {
         if shift {
             if a.editor.anchor.offset == u32.MAX { a.editor.anchor = a.editor.caret }
             a.editor.caret = pos
         } else {
-            a.editor.anchor = editor.clear_anchor(pos)
+            a.editor.anchor = pos
             a.editor.caret = pos
         }
         a.dragging_sel = true

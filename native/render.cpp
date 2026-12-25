@@ -1629,3 +1629,8 @@ extern "C" void sudu_debug_log(const uint8_t *s, size_t n) {
         DWORD wr = 0; WriteFile(h, s, (DWORD)n, &wr, nullptr); CloseHandle(h);
     }
 }
+
+extern "C" uint64_t sudu_left_button_down(uint64_t win) {
+    (void)win;
+    return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? 1u64 : 0u64;
+}

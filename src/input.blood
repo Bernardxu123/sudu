@@ -583,32 +583,33 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
     let panel_w: f32 = 300.0
     let px = a.win_w - panel_w - 14.0
     let py = app.HEADER_H + 6.0
-    if x < px || x > px + panel_w || y < py || y > py + 400.0 {
+    if x < px || x > px + panel_w || y < py || y > py + 416.0 {
         a.settings_open = false
         return
     }
     let lx = x - px
     let ly = y - py
-    // Theme swatches: ly in [36..80], each swatch x in [16 + i*53 .. 16 + i*53 + 47]
-    if ly >= 36.0 && ly <= 80.0 {
+
+    // Theme swatches: y = py+42 h=34, x = px + 18 + i*53 w=45
+    if ly >= 38.0 && ly <= 80.0 {
         for i in 0..5u64 {
             let sx = 16.0 + i.to_f32() * 53.0
-            if lx >= sx && lx <= sx + 47.0 {
+            if lx >= sx && lx <= sx + 49.0 {
                 action.set_theme(mut a, theme.ui_order(i))
                 return
             }
         }
         return
     }
-    // Font size steppers: ly in [88..126], minus lx in [panel_w-108..panel_w-68], plus [panel_w-64..panel_w-24]
-    if ly >= 88.0 && ly <= 126.0 {
-        if lx >= panel_w - 108.0 && lx <= panel_w - 68.0 {
+    // Font size row: buttons y = py+96 h=32, minus x = px+panel_w-104 w=34, plus x = px+panel_w-62 w=34
+    if ly >= 90.0 && ly <= 130.0 {
+        if lx >= panel_w - 106.0 && lx <= panel_w - 68.0 {
             a.font_scale = std.num.clamp(a.font_scale - 0.05, 0.8, 1.6)
             action.relayout_keep_ratio(mut a)
             action.persist(mut a)
             return
         }
-        if lx >= panel_w - 64.0 && lx <= panel_w - 24.0 {
+        if lx >= panel_w - 64.0 && lx <= panel_w - 26.0 {
             a.font_scale = std.num.clamp(a.font_scale + 0.05, 0.8, 1.6)
             action.relayout_keep_ratio(mut a)
             action.persist(mut a)
@@ -616,11 +617,11 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         }
         return
     }
-    // Width segments: ly in [130..170], 3 segments lx in [panel_w-176 + i*53 .. +48]
-    if ly >= 130.0 && ly <= 170.0 {
+    // Width segments: y = py+138 h=32, w=50 at x = px + panel_w - 172 + i*53
+    if ly >= 132.0 && ly <= 172.0 {
         for i in 0..3u64 {
-            let wx = panel_w - 176.0 + i.to_f32() * 53.0
-            if lx >= wx && lx <= wx + 48.0 {
+            let wx = panel_w - 174.0 + i.to_f32() * 53.0
+            if lx >= wx && lx <= wx + 51.0 {
                 a.width_mode = i
                 action.relayout_keep_ratio(mut a)
                 action.persist(mut a)
@@ -629,46 +630,34 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         }
         return
     }
-    if ly >= 176.0 && ly <= 210.0 {
+    if ly >= 178.0 && ly <= 214.0 {
         a.show_line_numbers = !a.show_line_numbers
         a.session.show_line_numbers = a.show_line_numbers
         action.relayout_keep_ratio(mut a)
         action.persist(mut a)
         return
     }
-    if ly >= 212.0 && ly <= 246.0 {
+    if ly >= 214.0 && ly <= 250.0 {
         a.session.auto_save = !a.session.auto_save
         action.persist(mut a)
         return
     }
-    if ly >= 248.0 && ly <= 282.0 {
+    if ly >= 250.0 && ly <= 288.0 {
         a.offline = !a.offline
         action.persist(mut a)
         return
     }
-    if ly >= 294.0 && ly <= 332.0 {
+    if ly >= 300.0 && ly <= 338.0 {
         action.toggle_lang(mut a)
         return
     }
-    if ly >= 332.0 && ly <= 360.0 {
+    if ly >= 340.0 && ly <= 374.0 {
         let _cc = ffi.Native.clear_img_cache()
         a.notice = i18n.get(a.lang).status_clear_cache_done.clone()
         a.notice_at_ns = app.now_ns()
         return
     }
-    if ly >= 360.0 && ly <= 394.0 {
-        a.settings_open = false
-        let outb = Vec.with_capacity<u8>(4096)
-        for _i in 0..4096u64 { outb.push(0u8) }
-        let n = ffi.Native.open_dialog(a.win, mut outb)
-        if n > 0u32 {
-            let picked = std.text.from_utf8_lossy(outb[..n.to_u64()]).clone()
-            action.can_leave(mut a, 2u64, picked)
-        }
-        return
-    }
 }
-
 pub fn apply_inplace_fast(mut a: app.App, kind: u64, text: str) needs { ffi.Native } {
     let cb_id = if a.editor.caret.block < a.doc.blocks.len() { a.doc.blocks[a.editor.caret.block].id } else { 0u64 }
     if kind == 0u64 {

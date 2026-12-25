@@ -22,6 +22,7 @@ Package {
                 "native/md_parse.cpp",
                 "native/render.cpp",
                 "native/io_assets.cpp",
+                "native/text_decode.cpp",
                 "native/fonts.cpp",
                 "vendor/libwebp/src/dec/alpha_dec.c",
                 "vendor/libwebp/src/dec/buffer_dec.c",
