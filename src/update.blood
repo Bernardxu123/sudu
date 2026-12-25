@@ -143,6 +143,7 @@ pub fn load_path_internal(mut a: app.App, p: str) needs { ffi.Native, std.sys.Fs
     }
     a.scroll_spring.jump(0.0)
     a.viewport_y = 0.0
+    a.sidebar_scroll_y = 0.0
     a.doc_rev += 1u64
     persist(mut a)
 }

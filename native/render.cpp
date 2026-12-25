@@ -1170,7 +1170,7 @@ uint32_t sudu_draw_text(uint64_t win, const uint8_t *s, size_t n, float x, float
     IDWriteTextFormat *fmt = it->second;
 
     std::wstring w = utf8_to_wide(s, n);
-    float box_h = (size_pt * 1.45f > 28.0f) ? size_pt * 1.45f : 28.0f;
+    float box_h = vertical_center ? ((size_pt * 1.45f > 28.0f) ? size_pt * 1.45f : 28.0f) : 10000.0f;
     IDWriteTextLayout *lay = nullptr;
     if (c->dw_fac->CreateTextLayout(w.c_str(), (UINT32)w.size(), fmt, max_w > 0 ? max_w : 100000.0f, box_h, &lay) != S_OK) return 0;
     if (align == 1) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

@@ -32,6 +32,7 @@ pub struct App {
     pub scroll_spring: motion.Spring,
     pub mode_pill_spring: motion.Spring,
     pub viewport_y: f32,      // current displayed scroll y (from spring)
+    pub sidebar_scroll_y: f32,
     pub anim_scroll_to: f32,  // target of explicit scroll-to animation (-1 if none)
     pub theme_from_pal: theme.Palette,
     pub theme_to_pal: theme.Palette,
@@ -209,7 +210,7 @@ pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) 
         body_font: s2.body_font, code_font: s2.code_font, font_rev: 1u64, offline: s2.offline,
         doc: d, env_prof: false, path: path_to_open.clone(), editing: cli_edit, editor: editor.Editor.new(), doc_rev: 1u64,
         cache: layout.new_cache(), temp_rich: 0u64,
-        scroll_spring: motion.Spring.new(0.0, 34.0), mode_pill_spring: motion.Spring.new(if cli_edit { 1.0 } else { 0.0 }, 38.0), viewport_y: 0.0, anim_scroll_to: -1.0,
+        scroll_spring: motion.Spring.new(0.0, 34.0), mode_pill_spring: motion.Spring.new(if cli_edit { 1.0 } else { 0.0 }, 38.0), viewport_y: 0.0, sidebar_scroll_y: 0.0, anim_scroll_to: -1.0,
         theme_from_pal: t.pal, theme_to_pal: t.pal, theme_anim_start: 0u64, theme_anim_dur: 0u64,
         pal: t.pal,
         settings_open: false, about_open: false, modal: MODAL_NONE, pending_action: 0u64, pending_open_path: "",

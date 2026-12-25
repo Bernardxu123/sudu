@@ -209,17 +209,22 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
 
     // Sidebar click
     if a.sidebar_open && x < app.SIDEBAR_W {
-        let first_row_y = app.HEADER_H + 44.0
-        if y >= first_row_y && a.doc.headings.len() > 0u64 {
-            let idx_f = (y - first_row_y) / 30.0
-            let idx: u64 = idx_f.to_u64()
-            if idx < a.doc.headings.len() {
-                let hb_idx = a.doc.headings[idx].block
-                action.jump_to_block(mut a, hb_idx, false)
-                if a.editing {
-                    a.editor.caret = editor.Pos { block: hb_idx, cell: 0u32, offset: 0u32 }
-                    a.editor.anchor = editor.clear_anchor(a.editor.caret)
+        let list_top = app.HEADER_H + 38.0
+        if y >= list_top && y < a.win_h - app.STATUS_H && a.doc.headings.len() > 0u64 {
+            let row_y = list_top + 6.0 - a.sidebar_scroll_y
+            for hi in 0..a.doc.headings.len() {
+                let g = view.sidebar_heading_layout(a, hi, false)
+                let rh = g.3
+                if y >= row_y && y < row_y + rh {
+                    let hb_idx = a.doc.headings[hi].block
+                    action.jump_to_block(mut a, hb_idx, false)
+                    if a.editing {
+                        a.editor.caret = editor.Pos { block: hb_idx, cell: 0u32, offset: 0u32 }
+                        a.editor.anchor = editor.clear_anchor(a.editor.caret)
+                    }
+                    break
                 }
+                row_y += rh + 2.0
             }
         }
         return

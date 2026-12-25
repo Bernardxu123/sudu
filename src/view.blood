@@ -57,26 +57,26 @@ pub fn draw_body(mut a: app.App) needs { ffi.Native } {
     let ov_start = std.num.max(0.0, local_top - 800.0)
     let ov_end = local_bot + 900.0
     let first_bi = doc.block_at_y(a.doc, ov_start, layout.BLOCK_GAP)
-    let last_bi = doc.block_at_y(a.doc, ov_end, layout.BLOCK_GAP)
-    if last_bi + 8u64 < a.doc.blocks.len() { last_bi += 8u64 }
+    let drawn_last_bi = first_bi
 
     // Ensure & draw visible blocks
     ffi.Native.push_clip(a.win, origin_x - 30.0, body_top, cw + 60.0, body_h)
     let by_iter = doc.block_y(a.doc, first_bi, layout.BLOCK_GAP)
     let bi = first_bi
-    while bi <= last_bi && bi < a.doc.blocks.len() {
+    while bi < a.doc.blocks.len() {
         let bh = a.doc.blocks[bi].height_px
         let screen_y = (by_iter - local_top) + app.HEADER_H
-        // Skip blocks completely offscreen (except inside loop estimate mismatches)
-        if screen_y + bh > app.HEADER_H - 20.0 && screen_y < app.HEADER_H + body_h + 20.0 {
+        if screen_y + bh > app.HEADER_H - 40.0 && screen_y < app.HEADER_H + body_h + 40.0 {
             let is_caret_blk = a.editing && bi == a.editor.caret.block
             let pre_txt = if is_caret_blk { a.preedit.clone() } else { "".clone() }
             let caret_off_plain = if is_caret_blk { a.editor.caret.offset } else { 0u32 }
             let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, is_caret_blk && !pre_txt.is_empty(), caret_off_plain, pre_txt, a.pal, a.lang)
             by_iter = doc.block_y(a.doc, bi + 1u64, layout.BLOCK_GAP)
             viewb.draw_one_block(mut a, bi, origin_x, screen_y, cw, bl)
+            drawn_last_bi = bi
         } else {
             by_iter = doc.block_y(a.doc, bi + 1u64, layout.BLOCK_GAP)
+            if by_iter > ov_end && bi > first_bi { break }
         }
         bi += 1u64
     }
@@ -84,7 +84,7 @@ pub fn draw_body(mut a: app.App) needs { ffi.Native } {
 
     // Draw line numbers for visible blocks (outside main text clip so not covered by code bg)
     if a.show_line_numbers {
-        draw_line_numbers(mut a, first_bi, last_bi, side, ln_w, body_h, body_top, origin_x)
+        draw_line_numbers(mut a, first_bi, drawn_last_bi, side, ln_w, body_h, body_top, origin_x)
     }
 
     // Floating scrollbar (6px, right side of document area)
@@ -102,7 +102,7 @@ pub fn draw_body(mut a: app.App) needs { ffi.Native } {
     ffi.Native.pop_clip(a.win)
 
     // Image preloading for near-viewport image blocks
-    img.sync_images(mut a, first_bi, last_bi)
+    img.sync_images(mut a, first_bi, drawn_last_bi)
 }
 
 pub fn draw_header(mut a: app.App) needs { ffi.Native } {
@@ -205,6 +205,16 @@ fn draw_line_numbers(mut a: app.App, first_bi: u64, last_bi: u64, side_x: f32, l
     ffi.Native.pop_clip(a.win)
 }
 
+pub fn sidebar_heading_layout(a: app.App, hi: u64, is_act: bool) -> (f32, f32, f32, f32) needs { ffi.Native } {
+    let h = a.doc.headings[hi]
+    let indent = if h.level > 1u64 { std.num.min((h.level - 1u64).to_f32() * 13.0, 52.0) } else { 0.0 }
+    let text_w = std.num.max(app.SIDEBAR_W - 28.0 - indent, 48.0)
+    let weight: u32 = if is_act { 400u32 } else { 300u32 }
+    let th = layout.measure_text_h(a.win, h.text, text_w, 13.0, 2u32, weight)
+    let rh = std.num.max(28.0, std.f32.ceil(th) + 12.0)
+    (indent, text_w, th, rh)
+}
+
 pub fn draw_sidebar(mut a: app.App) needs { ffi.Native } {
     if !a.sidebar_open { return }
     let pal = a.pal
@@ -218,7 +228,6 @@ pub fn draw_sidebar(mut a: app.App) needs { ffi.Native } {
         txt(a.win, s.no_headings, 16.0, app.HEADER_H + 48.0, app.SIDEBAR_W - 32.0, 13.0, pal.text_muted, 0u32, 400u32, 0u32, 0u32)
         return
     }
-    // Track active heading by current scroll position + 100px
     let cur_y = a.viewport_y + 100.0
     let active_h: i64 = -1i64
     for hi in 0..a.doc.headings.len() {
@@ -226,22 +235,53 @@ pub fn draw_sidebar(mut a: app.App) needs { ffi.Native } {
         else { break }
     }
 
-    ffi.Native.push_clip(a.win, 0.0, app.HEADER_H + 36.0, app.SIDEBAR_W, a.win_h - app.HEADER_H - app.STATUS_H - 36.0)
-    let row_y = app.HEADER_H + 44.0
+    let list_top = app.HEADER_H + 38.0
+    let list_bot = a.win_h - app.STATUS_H
+    let view_h = std.num.max(list_bot - list_top, 40.0)
+    let row_hs: Vec<f32> = []
+    let row_ths: Vec<f32> = []
+    let row_indents: Vec<f32> = []
+    let row_tws: Vec<f32> = []
+    let total_h: f32 = 8.0
     for hi in 0..a.doc.headings.len() {
-        if row_y > a.win_h - app.STATUS_H { break }
-        if row_y + 28.0 > app.HEADER_H + 36.0 {
+        let is_act = active_h >= 0i64 && active_h.to_u64() == hi
+        let g = sidebar_heading_layout(a, hi, is_act)
+        row_indents.push(g.0)
+        row_tws.push(g.1)
+        row_ths.push(g.2)
+        row_hs.push(g.3)
+        total_h += g.3 + 2.0
+    }
+    let max_scroll = std.num.max(0.0, total_h - view_h)
+    a.sidebar_scroll_y = std.num.clamp(a.sidebar_scroll_y, 0.0, max_scroll)
+
+    ffi.Native.push_clip(a.win, 0.0, list_top, app.SIDEBAR_W - 1.0, view_h)
+    let row_y = list_top + 6.0 - a.sidebar_scroll_y
+    for hi in 0..a.doc.headings.len() {
+        let rh = row_hs[hi]
+        if row_y > list_bot { break }
+        if row_y + rh > list_top {
             let h = a.doc.headings[hi]
-            let is_act = active_h.to_u64() == hi
-            let hovered = a.mouse_x >= 4.0 && a.mouse_x <= app.SIDEBAR_W - 4.0 && a.mouse_y >= row_y && a.mouse_y <= row_y + 28.0
-            if is_act { rr(a.win, 6.0, row_y, app.SIDEBAR_W - 12.0, 28.0, 6.0, pal.bg_active) }
-            else if hovered { rr(a.win, 6.0, row_y, app.SIDEBAR_W - 12.0, 28.0, 6.0, pal.bg_hover) }
-            if is_act { rr(a.win, 6.0, row_y + 6.0, 3.0, 16.0, 1.5, pal.accent) }
-            let indent = std.num.min((h.level - 1u64).to_f32() * 13.0, 52.0)
+            let is_act = active_h >= 0i64 && active_h.to_u64() == hi
+            let hovered = a.mouse_x >= 4.0 && a.mouse_x <= app.SIDEBAR_W - 4.0 && a.mouse_y >= std.num.max(row_y, list_top) && a.mouse_y <= std.num.min(row_y + rh, list_bot)
+            if is_act { rr(a.win, 6.0, row_y, app.SIDEBAR_W - 12.0, rh, 6.0, pal.bg_active) }
+            else if hovered { rr(a.win, 6.0, row_y, app.SIDEBAR_W - 12.0, rh, 6.0, pal.bg_hover) }
+            if is_act { rr(a.win, 6.0, row_y + 6.0, 3.0, std.num.max(rh - 12.0, 8.0), 1.5, pal.accent) }
+            let indent = row_indents[hi]
+            let text_w = row_tws[hi]
+            let th = row_ths[hi]
             let col = if is_act { pal.text_primary } else { pal.text_secondary }
-            txt(a.win, h.text, 16.0 + indent, row_y, app.SIDEBAR_W - 24.0 - indent, 13.0, col, 0u32, if is_act { 400u32 } else { 300u32 }, 0u32, 1u32)
+            let ty = row_y + std.num.max((rh - th) * 0.5, 4.0)
+            txt(a.win, h.text, 16.0 + indent, ty, text_w, 13.0, col, 0u32, if is_act { 400u32 } else { 300u32 }, 0u32, 0u32)
         }
-        row_y += 30.0
+        row_y += rh + 2.0
+    }
+    if max_scroll > 2.0 {
+        let track_h = std.num.max(view_h - 12.0, 20.0)
+        let thumb_h = std.num.max(view_h / total_h * track_h, 24.0)
+        let frac = a.sidebar_scroll_y / max_scroll
+        let sy = list_top + 6.0 + (track_h - thumb_h) * frac
+        rr(a.win, app.SIDEBAR_W - 5.0, sy, 3.0, thumb_h, 1.5, theme.rgba(0x80, 0x86, 0x90, 0.35))
     }
     ffi.Native.pop_clip(a.win)
 }

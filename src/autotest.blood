@@ -82,6 +82,10 @@ pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Nativ
         }
         10u32 => {
             let dy_units = ev.wheel.to_f32() / 100.0
+            if a.sidebar_open && ev.x.to_f32() < app.SIDEBAR_W && ev.y.to_f32() >= app.HEADER_H {
+                a.sidebar_scroll_y = std.num.max(0.0, a.sidebar_scroll_y - dy_units * 48.0)
+                return true
+            }
             let shift = (ev.mods & 2u32) != 0u32
             if shift {
                 // Horizontal scroll of hovered wide table (or fallback vertical)

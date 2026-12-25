@@ -192,8 +192,8 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
     let origin_tx = ox - scroll_x
     ffi.Native.push_clip(a.win, ox - 2.0, sy, cw + 4.0, bl.height)
 
-    let local_vis_top = std.num.max(0.0, a.viewport_y - (sy - app.HEADER_H) - 20.0)
-    let local_vis_bot = (a.viewport_y + action.body_view_h(a)) - (sy - app.HEADER_H) + 20.0
+    let local_vis_top = std.num.max(0.0, app.HEADER_H - sy - 20.0)
+    let local_vis_bot = (app.HEADER_H + action.body_view_h(a)) - sy + 20.0
 
     let header_end: i64 = table_header_end_row(b, bl)
     let n_rows = bl.row_ys.len()
