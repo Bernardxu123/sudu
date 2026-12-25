@@ -119,7 +119,7 @@ pub fn draw_header(mut a: app.App) needs { ffi.Native } {
         left_x = 86.0
     }
     let fname = if a.path.is_empty() { s.app_name.clone() } else { doc.path_file_name(a.path) }
-    let fname_max_w = std.num.max(a.win_w - left_x - 560.0, 100.0)
+    let fname_max_w = std.num.max(a.win_w - 436.0 - left_x - 12.0, 0.0)
     txt(a.win, fname, left_x, 7.0, fname_max_w, 13.5, pal.text_secondary, 0u32, 300u32, 0u32, 1u32)
     if a.editor.dirty {
         let fw = layout.measure_text_w(a.win, fname, 13.5, 2u32, 300u32)

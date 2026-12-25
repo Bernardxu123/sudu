@@ -171,7 +171,9 @@ pub fn content_width(a: App) -> f32 {
     let side = if a.sidebar_open { SIDEBAR_W } else { 0.0 }
     let ln = if a.show_line_numbers { LINENUM_W } else { 0.0 }
     let avail = a.win_w - side - ln - CONTENT_SIDE_PAD * 2.0
-    std.num.clamp(avail, MIN_CONTENT_W, content_max_width(a, theme.get(a.theme_idx).width))
+    let max_w = content_max_width(a, theme.get(a.theme_idx).width)
+    let floor_w = std.num.min(MIN_CONTENT_W, std.num.max(120.0, a.win_w - side - ln - 24.0))
+    std.num.clamp(avail, floor_w, std.num.max(floor_w, max_w))
 }
 
 pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) -> App needs { ffi.Native, std.sys.Fs, std.sys.Env } {

@@ -116,17 +116,24 @@ static void update_target_bitmap(WindowCtx *c) {
 }
 
 static void recreate_swapchain(WindowCtx *c) {
-    if (!c) return;
+    if (!c || !c->swapchain || c->in_frame || !c->hwnd) return;
+    RECT rc;
+    GetClientRect(c->hwnd, &rc);
+    int w = std::max(1L, rc.right - rc.left);
+    int h = std::max(1L, rc.bottom - rc.top);
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    if (c->swapchain->GetDesc1(&desc) == S_OK && desc.Width == (UINT)w && desc.Height == (UINT)h && c->target_bmp) {
+        return;
+    }
     if (c->dc) c->dc->SetTarget(nullptr);
     if (c->target_bmp) { c->target_bmp->Release(); c->target_bmp = nullptr; }
-    if (c->swapchain) {
-        RECT rc;
-        GetClientRect(c->hwnd, &rc);
-        int w = std::max(1L, rc.right - rc.left);
-        int h = std::max(1L, rc.bottom - rc.top);
-        c->swapchain->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
-        update_target_bitmap(c);
+    if (c->d3d_ctx) { c->d3d_ctx->ClearState(); c->d3d_ctx->Flush(); }
+    HRESULT hr = c->swapchain->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+    if (SUCCEEDED(hr)) {
+        c->win_w = (int)std::lround(w / c->dpi_scale);
+        c->win_h = (int)std::lround(h / c->dpi_scale);
     }
+    update_target_bitmap(c);
 }
 
 static D2D1_COLOR_F unpack_rgba(uint32_t rgba) {
@@ -142,6 +149,14 @@ static uint32_t rgba_of(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
 }
 
 static void push_event_locked(WindowCtx *c, const SuduEvent &ev) {
+    if (ev.kind == SEV_RESIZE) {
+        for (size_t i = c->events.size(); i > 0; --i) {
+            if (c->events[i - 1].kind == SEV_RESIZE) {
+                c->events[i - 1] = ev;
+                return;
+            }
+        }
+    }
     if (c->events.size() < 4096) c->events.push_back(ev);
 }
 
@@ -483,6 +498,21 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return HTCLIENT;
         }
+        case WM_NCLBUTTONDOWN: {
+            if (wp >= HTLEFT && wp <= HTBOTTOMRIGHT && !IsZoomed(hwnd)) {
+                c->custom_resizing = true;
+                c->resize_hit = (int)wp;
+                GetCursorPos(&c->resize_start_pt);
+                GetWindowRect(hwnd, &c->resize_start_rc);
+                SetCapture(hwnd);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        case WM_CAPTURECHANGED: {
+            c->custom_resizing = false;
+            return 0;
+        }
         case WM_NCLBUTTONDBLCLK: {
             if (wp == HTCAPTION) {
                 if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
@@ -514,6 +544,29 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_SYSCHAR: return 0;
         case WM_MOUSEMOVE: {
+            if (c->custom_resizing) {
+                if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                    c->custom_resizing = false;
+                    ReleaseCapture();
+                    return 0;
+                }
+                POINT cur{};
+                GetCursorPos(&cur);
+                int dx = cur.x - c->resize_start_pt.x;
+                int dy = cur.y - c->resize_start_pt.y;
+                int l = c->resize_start_rc.left;
+                int t = c->resize_start_rc.top;
+                int r = c->resize_start_rc.right;
+                int b = c->resize_start_rc.bottom;
+                const int min_w = 420, min_h = 280;
+                int h = c->resize_hit;
+                if (h == HTLEFT || h == HTTOPLEFT || h == HTBOTTOMLEFT) l = std::min(r - min_w, l + dx);
+                if (h == HTRIGHT || h == HTTOPRIGHT || h == HTBOTTOMRIGHT) r = std::max(l + min_w, r + dx);
+                if (h == HTTOP || h == HTTOPLEFT || h == HTTOPRIGHT) t = std::min(b - min_h, t + dy);
+                if (h == HTBOTTOM || h == HTBOTTOMLEFT || h == HTBOTTOMRIGHT) b = std::max(t + min_h, b + dy);
+                SetWindowPos(hwnd, nullptr, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE);
+                return 0;
+            }
             SuduEvent e{}; e.kind = SEV_MOUSE_MOVE; e.mods = mods_now();
             int lx, ly; to_logical((int)(short)LOWORD(lp), (int)(short)HIWORD(lp), lx, ly);
             e.x = lx; e.y = ly;
@@ -531,6 +584,11 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONUP: {
+            if (c->custom_resizing) {
+                c->custom_resizing = false;
+                ReleaseCapture();
+                return 0;
+            }
             ReleaseCapture();
             SuduEvent e{}; e.kind = SEV_MOUSE_UP; e.button = 0; e.mods = mods_now();
             int lx, ly; to_logical((int)(short)LOWORD(lp), (int)(short)HIWORD(lp), lx, ly);
@@ -753,9 +811,13 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     scd.BufferCount = 2;
     scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    scd.Scaling = DXGI_SCALING_NONE;
     scd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     scd.SampleDesc.Count = 1;
-    fac2->CreateSwapChainForHwnd(c->d3d, hwnd, &scd, nullptr, nullptr, &c->swapchain);
+    if (fac2->CreateSwapChainForHwnd(c->d3d, hwnd, &scd, nullptr, nullptr, &c->swapchain) != S_OK) {
+        scd.Scaling = DXGI_SCALING_STRETCH;
+        fac2->CreateSwapChainForHwnd(c->d3d, hwnd, &scd, nullptr, nullptr, &c->swapchain);
+    }
 
     D2D1_FACTORY_OPTIONS fopts{};
     D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fopts, (void**)&c->d2d_fac);
@@ -870,6 +932,7 @@ void sudu_wake(uint64_t win) {
 void sudu_begin_frame(uint64_t win) {
     WindowCtx *c = ctx_from_u64(win);
     if (!c || !c->dc) return;
+    recreate_swapchain(c);
     if (!c->target_bmp) update_target_bitmap(c);
     c->dc->BeginDraw();
     c->in_frame = true;

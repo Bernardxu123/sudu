@@ -90,20 +90,20 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
 
     while running {
         loop_iter += 1u64
+        let dirty_frame = false
         let cw_real = ffi.Native.client_width(st.win)
         let ch_real = ffi.Native.client_height(st.win)
         if cw_real > 200.0 && (cw_real != st.win_w || ch_real != st.win_h) {
             st.win_w = cw_real
             st.win_h = ch_real
             action.relayout_keep_ratio(mut st)
+            dirty_frame = true
         }
         let frame_now = app.now_ns()
         let dt: f32 = app.elapsed_ns(frame_now, st.last_frame_ns).to_f32() / 1_000_000_000.0
         if dt <= 0.0 { dt = 0.016 }
         if dt > 0.1 { dt = 0.1 }
         st.last_frame_ns = frame_now
-
-        let dirty_frame = false
 
         // Wait for input when idle (bounded wait so springs/timers/autosave still tick)
         if loop_iter > 1u64 {

@@ -94,6 +94,10 @@ struct WindowCtx {
     bool in_frame = false;
     bool minimized = false;
     bool maximized = false;
+    bool custom_resizing = false;
+    int resize_hit = 0;
+    POINT resize_start_pt = {0, 0};
+    RECT resize_start_rc = {0, 0, 0, 0};
     float dpi_scale = 1.0f;
     int win_w = 1120, win_h = 820;
     uint32_t saved_style = 0;

@@ -204,7 +204,7 @@ pub fn recompute_matches(mut a: app.App) {
 
 pub fn relayout_keep_ratio(mut a: app.App) needs { ffi.Native } {
     let ratio = current_scroll_ratio(a)
-    a.cache = layout.new_cache()
+    layout.clear_cache(mut a.cache)
     let new_total = doc.total_height(a.doc, layout.BLOCK_GAP)
     let vp_h = std.num.max(100.0, a.win_h - app.HEADER_H - app.STATUS_H)
     let target = std.num.max(0.0, new_total - vp_h) * ratio
