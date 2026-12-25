@@ -38,18 +38,14 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
         _ => {}
     }
 
-    // Code block card background (Tone UI: flat surface, 1px subtle border, no shadow)
+    // Code block card: flat bg_code surface, 8px radius, 1px subtle border, no shadow, no accent bar.
     if b.kind == doc.KIND_CODE {
         rrb(a.win, ox - 6.0, sy, cw + 12.0, bl.height - 4.0, 8.0, pal.bg_code)
         ffi.Native.stroke_round_rect(a.win, ox - 6.0, sy, cw + 12.0, bl.height - 4.0, 8.0, pal.border_subtle, 1.0)
-        // Language tag top-left subtle
-        if !b.lang.is_empty() {
-            txtb(a.win, b.lang, ox + 10.0, sy + 4.0, 160.0, 11.0, pal.text_muted, 1u32, 400u32, 0u32, 1u32)
-        }
     } else if b.kind == doc.KIND_QUOTE {
-        // Quote left accent bar + subtle quote tint
-        rrb(a.win, ox - 10.0, sy, cw + 14.0, bl.height - 2.0, 4.0, theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.65))
-        rrb(a.win, ox - 10.0, sy + 2.0, 3.0, bl.height - 6.0, 1.5, pal.accent)
+        // Quote: no tinted card — only a soft 2.5px accent rule on the left; the body text is
+        // drawn in pal.text_secondary below, leaving the same paper as the page around it.
+        rrb(a.win, ox - 11.0, sy + 3.0, 2.5, std.num.max(bl.height - 8.0, 8.0), 1.25, theme.mix_rgba(pal.accent, pal.bg_canvas, 0.30))
     } else if a.editing && bi == a.editor.caret.block {
         // Active edit block: very subtle left indicator cue
         rrb(a.win, ox - 12.0, sy + 2.0, 2.0, bl.height - 6.0, 1.0, theme.rgba(0x80, 0x86, 0x90, 0.4))
@@ -96,12 +92,18 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
         draw_search_highlights_for_block(mut a, bi, text_x_final, text_y_final, b, bl.rich, pal)
     }
 
-    // Selection background (under text)
+    // Selection background (under text): soft translucent theme selection, 3px rounded, drawn at
+    // the exact origin passed to draw_rich so DirectWrite range rects line up with the glyphs.
     if has_sel && sel_s < sel_e && bl.rich != 0u64 {
-        ffi.Native.draw_rich_bg_range(a.win, bl.rich, text_x_final, text_y_final, sel_s, sel_e, pal.selection, 2.5)
+        ffi.Native.draw_rich_bg_range(a.win, bl.rich, text_x_final, text_y_final, sel_s, sel_e, theme.with_alpha(pal.selection, 0.86), 3.0)
     }
 
     if bl.rich != 0u64 {
+        // Quote body text breathes in the secondary ink colour (apply_palette_to_layouts resets
+        // the default colour every frame, so re-assert it here right before drawing).
+        if b.kind == doc.KIND_QUOTE {
+            ffi.Native.rich_set_default_color(bl.rich, pal.text_secondary)
+        }
         ffi.Native.draw_rich(a.win, bl.rich, text_x_final, text_y_final, 1.0)
     }
 
@@ -129,20 +131,25 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
 
     if b.kind == doc.KIND_CODE {
         let is_hovered_blk = a.mouse_x >= ox - 6.0 && a.mouse_x <= ox + cw + 6.0 && a.mouse_y >= sy && a.mouse_y <= sy + bl.height
-        let is_copied = a.copied_block.to_u64() == bi && (app.now_ns() - a.copied_at_ns) < 1_530_000_000u64
+        let is_copied = a.copied_block == bi.to_i64() && (app.now_ns() - a.copied_at_ns) < 1_530_000_000u64
         if is_hovered_blk || is_copied {
+            // Copy button rect relative to (ox, sy): x in [cw - 76, cw - 8], y in [8, 32] -> 68 x 24.
+            // The hit-test rect in mouse.blood must use exactly (cw - 76.0, 8.0, 68.0, 24.0).
             let bx = ox + cw - 76.0
-            let by = sy + 6.0
+            let by = sy + 8.0
             let hovered_btn = a.mouse_x >= bx && a.mouse_x <= bx + 68.0 && a.mouse_y >= by && a.mouse_y <= by + 24.0
             rrb(a.win, bx, by, 68.0, 24.0, 6.0, if hovered_btn { pal.bg_hover } else { pal.bg_surface })
-            ffi.Native.stroke_round_rect(a.win, bx, by, 68.0, 24.0, 6.0, if hovered_btn { pal.border_strong } else { pal.border_subtle }, 1.0)
+            ffi.Native.stroke_round_rect(a.win, bx, by, 68.0, 24.0, 6.0, pal.border_strong, 1.0)
             if is_copied {
                 view.icon(a.win, 17u32, bx + 8.0, by + 5.0, 14.0, pal.accent)
-                txtb(a.win, i18n.get(a.lang).copied, bx + 25.0, by, 40.0, 11.5, pal.accent, 0u32, 400u32, 0u32, 1u32)
+                txtb(a.win, i18n.get(a.lang).copied, bx + 25.0, by - 1.0, 40.0, 11.0, pal.accent, 0u32, 500u32, 0u32, 1u32)
             } else {
                 view.icon(a.win, 16u32, bx + 8.0, by + 5.0, 14.0, pal.text_secondary)
-                txtb(a.win, i18n.get(a.lang).copy, bx + 25.0, by, 40.0, 11.5, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
+                txtb(a.win, i18n.get(a.lang).copy, bx + 25.0, by - 1.0, 40.0, 11.0, pal.text_secondary, 0u32, 500u32, 0u32, 1u32)
             }
+        } else if !b.lang.is_empty() {
+            // At rest the same top-right slot shows a calm 11px monospace language tag instead.
+            txtb(a.win, b.lang, ox + cw - 168.0, sy + 7.0, 160.0, 11.0, pal.text_muted, 1u32, 400u32, 2u32, 1u32)
         }
     }
 }
@@ -188,19 +195,23 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
     let local_vis_top = std.num.max(0.0, a.viewport_y - (sy - app.HEADER_H) - 20.0)
     let local_vis_bot = (a.viewport_y + action.body_view_h(a)) - (sy - app.HEADER_H) + 20.0
 
-    // Row backgrounds (only visible rows!)
-    for ri in 0..bl.row_ys.len() {
+    let header_end: i64 = table_header_end_row(b, bl)
+    let n_rows = bl.row_ys.len()
+    let table_x = origin_tx + 1.0
+    let table_w = std.num.max(bl.total_table_w - 2.0, 1.0)
+
+    // Row backgrounds: no zebra stripes — body rows sit on the paper itself; header rows get only a
+    // whisper of tint (plus semi-bold text and the strong hairline below). Hover stays subtle.
+    for ri in 0..n_rows {
         let ry = bl.row_ys[ri]
         let rh = bl.row_hs[ri]
         if ry + rh < local_vis_top || ry > local_vis_bot { continue }
-        let bg_col = pal.bg_canvas
-        if b.cells.len() > 0u64 && first_cell_is_header(bl, ri) { bg_col = theme.mix_rgba(pal.bg_canvas, pal.bg_sidebar, 0.85) }
-        else if ri % 2u64 == 1u64 { bg_col = theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.45) }
-        // Hover row highlight (subtle)
-        if a.table_hover_row.to_u64() == ri && a.mouse_x >= ox && a.mouse_x <= ox + cw && a.mouse_y >= sy && a.mouse_y <= sy + bl.table_body_h {
-            bg_col = pal.bg_hover
+        let hovered_row = a.table_hover_row.to_u64() == ri && a.mouse_x >= ox && a.mouse_x <= ox + cw && a.mouse_y >= sy && a.mouse_y <= sy + bl.table_body_h
+        if hovered_row {
+            ffi.Native.fill_rect(a.win, table_x, sy + ry, table_w, rh, pal.bg_hover)
+        } else if header_end >= 0i64 && ri.to_i64() <= header_end {
+            ffi.Native.fill_rect(a.win, table_x, sy + ry, table_w, rh, theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.55))
         }
-        ffi.Native.fill_rect(a.win, origin_tx, sy + ry, bl.total_table_w, rh, bg_col)
     }
 
     // Search highlight on cells for current block matches
@@ -241,24 +252,22 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
         }
     }
 
-    // Grid lines (1px crisp hairlines, drawn over backgrounds)
-    let line_col = pal.border_strong
-    // Horizontal lines from row_ys boundaries
-    for ri in 0..bl.row_ys.len() + 1u64 {
-        let hy: f32 = 0.0
-        if ri < bl.row_ys.len() { hy = bl.row_ys[ri] } else { hy = bl.row_ys[bl.row_ys.len() - 1u64] + bl.row_hs[bl.row_hs.len() - 1u64] + 1.0 }
-        if hy < local_vis_top - 2.0 || hy > local_vis_bot + 2.0 { continue }
-        ffi.Native.fill_rect(a.win, origin_tx, sy + hy - 0.5, bl.total_table_w, 1.0, line_col)
+    // Hairlines: only a 1.5px border_strong rule under the header and 1px border_subtle
+    // separators between body rows. No vertical rules, no outer box — the table breathes.
+    if header_end >= 0i64 {
+        let hr = header_end.to_u64()
+        if hr < n_rows {
+            let hy = bl.row_ys[hr] + bl.row_hs[hr]
+            if hy >= local_vis_top - 6.0 && hy <= local_vis_bot + 6.0 {
+                ffi.Native.fill_rect(a.win, table_x, sy + hy - 0.25, table_w, 1.5, pal.border_strong)
+            }
+        }
     }
-    // Vertical lines from column x positions
-    for cxi in 0..bl.col_xs.len() {
-        let vx = bl.col_xs[cxi]
-        if origin_tx + vx < ox - 20.0 || origin_tx + vx > ox + cw + 20.0 { continue }
-        ffi.Native.fill_rect(a.win, origin_tx + vx - 0.5, sy, 1.0, bl.table_body_h, line_col)
-    }
-    let right_edge = origin_tx + bl.total_table_w
-    if right_edge >= ox - 20.0 && right_edge <= ox + cw + 20.0 {
-        ffi.Native.fill_rect(a.win, right_edge - 0.5, sy, 1.0, bl.table_body_h, line_col)
+    for ri in 1..n_rows {
+        if header_end >= 0i64 && ri == header_end.to_u64() + 1u64 { continue }
+        let ry = bl.row_ys[ri]
+        if ry < local_vis_top - 6.0 || ry > local_vis_bot + 6.0 { continue }
+        ffi.Native.fill_rect(a.win, table_x, sy + ry - 1.0, table_w, 1.0, pal.border_subtle)
     }
 
     ffi.Native.pop_clip(a.win)
@@ -292,14 +301,29 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
     }
 }
 
-fn first_cell_is_header(bl: layout.BlockLayout, row_idx: u64) -> bool {
+// Last table row belonging to the header block (-1 when the table has no header cells).
+// Header cells with rowspan extend the header through every row they cover.
+fn table_header_end_row(b: doc.Block, bl: layout.BlockLayout) -> i64 {
+    let found = false
+    let end_r: u64 = 0u64
+    let n_rows = bl.row_ys.len()
     for i in 0..bl.cells_geo.len() {
         let cg = bl.cells_geo[i]
-        if cg.row.to_u64() == row_idx {
-            return cg.y == bl.row_ys[row_idx]
-        }
+        if cg.cell_index >= b.cells.len() { continue }
+        let cell = b.cells[cg.cell_index]
+        if !cell.header { continue }
+        found = true
+        let span_r = std.num.max(cell.rowspan.to_u64(), 1u64)
+        let last_r = cg.row.to_u64() + span_r - 1u64
+        let clamped = if n_rows > 0u64 { std.num.min(last_r, n_rows - 1u64) } else { 0u64 }
+        if clamped > end_r { end_r = clamped }
     }
-    row_idx == 0u64
+    if !found {
+        // HTML tables without <th>: keep row 0 as the conventional header row.
+        if b.cells.len() > 0u64 && n_rows > 0u64 { return 0i64 }
+        return -1i64
+    }
+    end_r.to_i64()
 }
 
 fn rrb(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) needs { ffi.Native } {
