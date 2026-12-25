@@ -6,6 +6,7 @@ pub struct BlockLayout {
     pub rev_key: u64,
     pub width_q: u32,
     pub size_q: u32,
+    pub line_q: u32,
     pub font_rev: u64,
     pub editing: bool,
     pub kind: u32,
@@ -47,18 +48,30 @@ pub fn allocate_columns(pref_w: [f32], header_w: [f32], viewport_w: f32, font_si
     let budget = std.num.max(avail - (cols.to_f32() + 1.0), 60.0)
     let sum_pref: f32 = 0.0
     for i in 0..cols { sum_pref += out[i] }
-    if sum_pref <= budget { return out }
+    if sum_pref <= budget {
+        let widest: f32 = 0.0
+        for i in 0..cols { if out[i] > widest { widest = out[i] } }
+        let ties: u64 = 0u64
+        for i in 0..cols { if out[i] >= widest - 0.01 { ties += 1u64 } }
+        if ties > 0u64 {
+            let share = (budget - sum_pref) / ties.to_f32()
+            for i in 0..cols {
+                if out[i] >= widest - 0.01 { out[i] += share }
+            }
+        }
+        return out
+    }
 
     // Minimum readable column width: keep ~5 CJK glyphs of inner text (plus cell padding)
     // so short Chinese columns never collapse into one-character vertical strips. Headers
     // get a little extra room so they wrap at most once.
-    let pad_x = std.num.clamp(font_size * 0.9, 12.0, 18.0)
-    let base_floor = std.num.clamp(font_size * 4.8 + pad_x * 2.0, 96.0, 150.0)
+    let pad_x = std.num.clamp(font_size * 0.45, 7.0, 10.0)
+    let base_floor = std.num.clamp(font_size * 5.7 + pad_x * 2.0, 96.0, 150.0)
     let min_w: Vec<f32> = []
     let sum_min: f32 = 0.0
     for c in 0..cols {
         let hw = if c < header_w.len() { header_w[c] } else { 0.0 }
-        let hdr_min = std.num.min(hw, base_floor * 1.35)
+        let hdr_min = std.num.min(hw, base_floor * 0.95)
         let floor = std.num.max(base_floor, hdr_min)
         let m = std.num.min(out[c], floor)
         min_w.push(m)
@@ -115,9 +128,10 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
     let bid = b.id
     let wq: u32 = (content_w * 2.0).to_u32()
     let sq: u32 = (base_size * 10.0).to_u32()
+    let lq: u32 = (line_mult * 100.0).to_u32()
 
     let hit = match c.entries.get_view(bid) {
-        .Some(v) => (v.rev_key == b.content_rev && v.width_q == wq && v.size_q == sq && v.font_rev == font_rev && v.editing == editing_block) || (!editing_block || preedit_text.is_empty()) && v.editing == editing_block && v.rev_key == b.content_rev && v.width_q == wq && v.size_q == sq && v.font_rev == font_rev,
+        .Some(v) => (v.rev_key == b.content_rev && v.width_q == wq && v.size_q == sq && v.line_q == lq && v.font_rev == font_rev && v.editing == editing_block) || (!editing_block || preedit_text.is_empty()) && v.editing == editing_block && v.rev_key == b.content_rev && v.width_q == wq && v.size_q == sq && v.line_q == lq && v.font_rev == font_rev,
         .None => false,
     }
     if hit {
@@ -132,7 +146,7 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
     }
 
     let bl = BlockLayout {
-        rev_key: b.content_rev, width_q: wq, size_q: sq, font_rev: font_rev,
+        rev_key: b.content_rev, width_q: wq, size_q: sq, line_q: lq, font_rev: font_rev,
         editing: editing_block, kind: b.kind, rich: 0u64,
         height: 36.0, text_x: 0.0, text_y: 4.0, cells_geo: [],
         row_ys: [], row_hs: [], col_xs: [], total_table_w: content_w, table_body_h: 0.0,
@@ -163,8 +177,12 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
 
     let fs = if d.format != doc.FMT_MD { base_size * 0.94 } else { font_size_for_block(base_size, b.kind, b.level) }
     let font_kind: u32 = if b.kind == doc.KIND_CODE || d.format != doc.FMT_MD { 1u32 } else { 0u32 }
-    let lh = std.num.max(fs * line_mult, fs * 1.35)
-    bl.text_x = if b.kind == doc.KIND_LI { 22.0 + b.level.to_f32() * 18.0 } else { 0.0 }
+    let lh = if d.format != doc.FMT_MD {
+        std.num.max(fs * std.num.min(line_mult, 1.66), fs * 1.35)
+    } else {
+        line_height_for(fs, line_mult, b.kind)
+    }
+    bl.text_x = if b.kind == doc.KIND_LI { list_text_x(b, fs) } else { 0.0 }
     let text_max_w = std.num.max(content_w - bl.text_x, 80.0)
 
     let text_runs = runs_to_clone(b.runs)
@@ -181,16 +199,17 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
     // The laid-out text is always the canonical plain text (with any IME preedit spliced in),
     // so selection / caret / hit-test byte offsets into `plain` map 1:1 onto the DirectWrite
     // layout. Runs only contribute styling spans; they never change the characters laid out.
-    let dw_spans = if plain_use.is_empty() { [] } else { runs_to_dw_spans(text_runs, plain_use, false) }
+    let dw_spans = if plain_use.is_empty() { [] } else { runs_to_dw_spans(text_runs, plain_use, b.kind == doc.KIND_H && d.format == doc.FMT_MD) }
     let draw_txt = if plain_use.is_empty() { " ".clone() } else { plain_use.clone() }
     let h = ffi.Native.rich_create(draw_txt, dw_spans, text_max_w, fs, lh, 0u32, font_kind, 0u64, lang.to_u32())
     ffi.Native.rich_set_palette(h, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
     bl.rich = h
     let text_h = ffi.Native.rich_height(h)
-    let pad_top: f32 = 4.0
-    let pad_bot: f32 = 4.0
+    let pad_top: f32 = 6.0
+    let pad_bot: f32 = 6.0
     if b.kind == doc.KIND_CODE { pad_top = 34.0; pad_bot = 14.0 }
-    if b.kind == doc.KIND_H { pad_top = 8.0; pad_bot = 8.0 }
+    if b.kind == doc.KIND_H { pad_top = 14.0; pad_bot = 4.0; if b.level <= 2u32 { pad_top = 16.0 } }
+    if b.kind == doc.KIND_LI { pad_top = 2.0; pad_bot = 2.0 }
     bl.height = std.num.max(text_h + pad_top + pad_bot, 26.0)
     bl.text_y = pad_top
 
@@ -203,12 +222,12 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
 fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_size: f32, win: u64, lang: u64, pal_t: theme.Palette) needs { ffi.Native } {
     let cols = std.num.max(b.cols, 1u32).to_u64()
     let rows = std.num.max(b.rows, 1u32).to_u64()
-    let fs = base_size * 0.92
-    let lh = std.num.max(fs * 1.62, 22.0)
-    // Airy borderless table: generous horizontal breathing room, no vertical rules.
-    let pad_x = std.num.clamp(fs * 0.9, 12.0, 18.0)
-    let pad_y = std.num.clamp(fs * 0.62, 8.0, 13.0)
-    let min_row_h = std.num.max(lh + pad_y * 2.0, 36.0)
+    let fs = base_size
+    let lh = std.num.max(fs * 1.5, 22.0)
+    // Borderless table: same type size as prose, compact Moeka-like cell padding.
+    let pad_x = std.num.clamp(fs * 0.45, 7.0, 10.0)
+    let pad_y = std.num.clamp(fs * 0.28, 4.0, 6.0)
+    let min_row_h = std.num.max(lh + pad_y * 2.0, 32.0)
 
     let grid_cell: Vec<u64> = []
     for _i in 0..(rows * cols) { grid_cell.push(u64.MAX) }
@@ -359,7 +378,7 @@ fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_siz
             })
         }
     }
-    bl.height = bl.table_body_h + if is_wide { 26.0 } else { 10.0 }
+    bl.height = bl.table_body_h + if is_wide { 26.0 } else { 4.0 }
 }
 
 pub fn measure_text_h(win: u64, text: str, max_w: f32, size: f32, font_kind: u32, weight: u32) -> f32 needs { ffi.Native } {
@@ -463,21 +482,12 @@ fn estimate_block_height(b: doc.Block, width: f32) -> f32 {
         for i in 0..b.cells.len() { txt_len += b.cells[i].plain.len() }
     }
     match b.kind {
-        doc.KIND_H => 56.0 + level_size_delta(b.level)
+        doc.KIND_H => font_size_for_block(17.0, doc.KIND_H, b.level) * 1.32 + 20.0
         doc.KIND_RULE => 22.0
-        doc.KIND_CODE => (txt_len.to_f32() / (cpl * 1.15)).max(1.0) * 28.0 + 38.0
-        doc.KIND_TABLE => std.num.max(b.rows.to_f32(), 1.0) * 44.0 + 20.0
+        doc.KIND_CODE => (txt_len.to_f32() / (cpl * 1.15)).max(1.0) * 23.0 + 48.0
+        doc.KIND_TABLE => std.num.max(b.rows.to_f32(), 1.0) * 36.0 + 10.0
         doc.KIND_IMG => 340.0
-        _ => (txt_len.to_f32() / cpl).max(1.0) * 31.0 + 6.0
-    }
-}
-
-fn level_size_delta(lv: u32) -> f32 {
-    match lv {
-        1u32 => 26.0
-        2u32 => 14.0
-        3u32 => 6.0
-        _ => 2.0
+        _ => (txt_len.to_f32() / cpl).max(1.0) * 31.0 + 12.0
     }
 }
 
@@ -502,11 +512,93 @@ pub fn invalidate_width_or_font(mut c: Cache, d_in: doc.Doc, width: f32) -> doc.
 pub fn font_size_for_block(base_size: f32, kind: u32, level: u32) -> f32 {
     if kind != doc.KIND_H { return base_size }
     match level {
-        1u32 => base_size * 1.85
-        2u32 => base_size * 1.45
+        1u32 => base_size * 1.56
+        2u32 => base_size * 1.38
         3u32 => base_size * 1.25
-        _ => base_size * 1.12
+        4u32 => base_size * 1.15
+        5u32 => base_size * 1.08
+        _ => base_size * 1.03
     }
+}
+
+pub fn line_height_for(fs: f32, line_mult: f32, kind: u32) -> f32 {
+    if kind == doc.KIND_H { return fs * 1.32 }
+    if kind == doc.KIND_CODE { return fs * 1.35 }
+    fs * line_mult
+}
+
+test "typography helpers keep heading ladder and line heights separate" {
+    let h1 = font_size_for_block(17.0, doc.KIND_H, 1u32)
+    let h2 = font_size_for_block(17.0, doc.KIND_H, 2u32)
+    let h6 = font_size_for_block(17.0, doc.KIND_H, 6u32)
+    let body = font_size_for_block(17.0, doc.KIND_P, 0u32)
+    assert h1 > h2 && h2 > h6 && h6 > body
+    assert body == 17.0
+    assert h1 > 26.0 && h1 < 27.0
+    let body_lh = line_height_for(17.0, 1.8, doc.KIND_P)
+    let head_lh = line_height_for(17.0, 1.8, doc.KIND_H)
+    let code_lh = line_height_for(17.0, 1.8, doc.KIND_CODE)
+    assert body_lh > 30.5 && body_lh < 30.7
+    assert head_lh > 22.4 && head_lh < 22.5
+    assert code_lh > 22.9 && code_lh < 23.0
+}
+
+test "table columns fill the content budget while wide tables keep readable floors" {
+    let narrow = allocate_columns([50.0, 90.0, 180.0], [50.0, 70.0, 80.0], 760.0, 17.0)
+    let total = 0.0
+    for i in 0..narrow.len() { total += narrow[i] }
+    assert(total + 4.0 > 759.0 && total + 4.0 < 761.0)
+    assert narrow[0] > 49.0 && narrow[0] < 51.0
+    assert narrow[1] > 89.0 && narrow[1] < 91.0
+    let tied = allocate_columns([120.0, 120.0], [80.0, 80.0], 500.0, 17.0)
+    let d = tied[0] - tied[1]
+    assert d > -0.01 && d < 0.01
+    let wide = allocate_columns([60.0, 140.0, 160.0, 220.0, 90.0, 80.0, 480.0, 150.0, 120.0, 130.0], [60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0], 760.0, 17.0)
+    let wtotal = 11.0
+    for i in 0..wide.len() { wtotal += wide[i] }
+    assert wtotal > 760.0
+    assert wide[1] > 110.0
+    assert wide[6] > 219.0 && wide[6] < 341.0
+}
+
+test "list marker geometry and table scrollbar thumb stay bounded" {
+    let sb0 = table_scrollbar_thumb(600.0, 1200.0, 0.0)
+    assert sb0.0 == 0.0 && sb0.1 == 300.0 && sb0.2 == 600.0
+    let sb1 = table_scrollbar_thumb(600.0, 1200.0, 9999.0)
+    assert sb1.0 == 300.0 && sb1.1 == 300.0 && sb1.2 == 600.0
+    let sb_huge = table_scrollbar_thumb(400.0, 20000.0, 0.0)
+    assert sb_huge.1 == 40.0
+}
+
+pub fn list_marker_width(b: doc.Block, base_size: f32) -> f32 {
+    if b.kind != doc.KIND_LI || b.bullet == 0u32 { return 0.0 }
+    if b.is_task { return std.num.max(base_size * 1.05, 18.0) }
+    if b.list_ordered {
+        let n = std.num.max(b.list_num, 1u32)
+        let digits: u32 = 1u32
+        while n >= 10u32 { digits += 1u32; n = n / 10u32 }
+        let num_chars = std.num.max(digits, 2u32).to_f32()
+        return std.num.max(24.0, num_chars * base_size * 0.56 + base_size * 0.36)
+    }
+    std.num.max(base_size * 0.88, 16.0)
+}
+
+pub fn list_text_x(b: doc.Block, base_size: f32) -> f32 {
+    if b.kind != doc.KIND_LI { return 0.0 }
+    let indent = b.level.to_f32() * 20.0
+    if b.bullet == 0u32 { return indent + 24.0 }
+    let gap = std.num.max(base_size * 0.36, 6.0)
+    indent + list_marker_width(b, base_size) + gap
+}
+
+pub fn table_scrollbar_thumb(cw: f32, total_w: f32, scroll_x: f32) -> (f32, f32, f32) {
+    let max_sx = std.num.max(total_w - cw, 0.0)
+    let clamped = std.num.clamp(scroll_x, 0.0, max_sx)
+    if max_sx <= 0.0 { return (0.0, cw, 0.0) }
+    let thumb_w = std.num.min(cw, std.num.max(cw / total_w * cw, 40.0))
+    let track_span = std.num.max(cw - thumb_w, 1.0)
+    let thumb_x = track_span * (clamped / max_sx)
+    (thumb_x, thumb_w, max_sx)
 }
 
 pub fn hit_cell_in_table(bl: BlockLayout, local_x: f32, local_y: f32, scroll_x: f32) -> (bool, CellGeo) {

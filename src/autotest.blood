@@ -76,20 +76,17 @@ pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Nativ
         8u32 => { mousectl.on_mouse_up(mut a); return true }
         9u32 => {
             mousectl.on_mouse_move(mut a, ev.x.to_f32(), ev.y.to_f32())
-            // Update table hover row for subtle row highlight
-            a.table_hover_row = -1i64
             return true
         }
         10u32 => {
+            if a.settings_open { return true }
             let dy_units = ev.wheel.to_f32() / 100.0
             if a.sidebar_open && ev.x.to_f32() < app.SIDEBAR_W && ev.y.to_f32() >= app.HEADER_H {
                 a.sidebar_scroll_y = std.num.max(0.0, a.sidebar_scroll_y - dy_units * 48.0)
                 return true
             }
-            let shift = (ev.mods & 2u32) != 0u32
-            if shift {
-                // Horizontal scroll of hovered wide table (or fallback vertical)
-                let origin_x = action.content_origin_x(a)
+            let horiz = ev.button == 1u32 || (ev.mods & 2u32) != 0u32
+            if horiz {
                 let cw = app.content_width(a)
                 let doc_y = (ev.y.to_f32() - app.HEADER_H) + a.viewport_y
                 let scrolled_tbl = false
@@ -97,7 +94,7 @@ pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Nativ
                     let bi = doc.block_at_y(a.doc, doc_y, layout.BLOCK_GAP)
                     if bi < a.doc.blocks.len() && a.doc.blocks[bi].kind == doc.KIND_TABLE {
                         let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
-                        if bl.total_table_w > cw {
+                        if bl.total_table_w > cw + 1.0 {
                             let prev_sx = a.table_scroll_x.get(bi) catch { std.NotFound { .. } => 0.0 }
                             let nsx = std.num.clamp(prev_sx - dy_units * 60.0, 0.0, bl.total_table_w - cw)
                             a.table_scroll_x.insert(bi, nsx)
@@ -105,7 +102,7 @@ pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Nativ
                         }
                     }
                 }
-                if !scrolled_tbl { action.scroll_by_wheel(mut a, -dy_units * 96.0) }
+                if !scrolled_tbl && ev.button == 0u32 { action.scroll_by_wheel(mut a, -dy_units * 96.0) }
             } else {
                 action.scroll_by_wheel(mut a, -dy_units * 96.0)
             }
@@ -113,6 +110,7 @@ pub fn handle_one_event(mut a: app.App, ev: ffi.Event) -> bool needs { ffi.Nativ
         }
         12u32 => {
             // Right click: open settings popover at click
+            if a.width_dragging { input.finish_width_drag(mut a) }
             a.settings_open = !a.settings_open
             a.settings_enter_ns = app.now_ns()
             return true

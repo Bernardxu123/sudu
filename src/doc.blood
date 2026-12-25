@@ -418,32 +418,6 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
 
         let adj_s = raw_s_n
         let adj_e = raw_e_n
-        if kind != KIND_CODE && kind != KIND_RULE && kind != KIND_TABLE {
-            let p = adj_s
-            while p < adj_e && (bytes[p] == 32u8 || bytes[p] == 9u8) { p += 1u64 }
-            if kind == KIND_H {
-                while p < adj_e && bytes[p] == 35u8 { p += 1u64 }
-                if p < adj_e && bytes[p] == 32u8 { p += 1u64 }
-                adj_s = p
-            } else if kind == KIND_QUOTE {
-                while p < adj_e && (bytes[p] == 62u8 || bytes[p] == 32u8) { p += 1u64 }
-                adj_s = p
-            } else if kind == KIND_LI {
-                if (flags & 1u32) != 0u32 {
-                    while p < adj_e && bytes[p] >= 48u8 && bytes[p] <= 57u8 { p += 1u64 }
-                    if p < adj_e && (bytes[p] == 46u8 || bytes[p] == 41u8) { p += 1u64 }
-                } else {
-                    if p < adj_e && (bytes[p] == 45u8 || bytes[p] == 42u8 || bytes[p] == 43u8) { p += 1u64 }
-                }
-                while p < adj_e && bytes[p] == 32u8 { p += 1u64 }
-                if p + 3u64 <= adj_e && bytes[p] == 91u8 && bytes[p + 2u64] == 93u8 {
-                    p += 3u64
-                    while p < adj_e && bytes[p] == 32u8 { p += 1u64 }
-                }
-                adj_s = p
-            }
-        }
-
         let raw_s_abs = std.num.min(adj_s + bom, full.len())
         let raw_e_abs = std.num.min(adj_e + bom, full.len())
         let line_start = line_no_of(nl_offsets, raw_s_abs)
@@ -506,12 +480,12 @@ pub fn parse(source_in: str, path: str) -> Doc needs { ffi.Native } {
 
         let est_lines = std.num.max(1.0, text_l.to_f32() / 60.0)
         let est_h: f32 = match kind {
-            KIND_H => 34.0 + level.to_f32() * 4.0 + 14.0
-            KIND_CODE => (text_l.to_f32() / 90.0).max(1.0) * 27.0 + 36.0
-            KIND_TABLE => std.num.max(table_rows.to_f32(), 1.0) * 44.0 + 16.0
+            KIND_H => 52.0 - level.to_f32() * 2.0
+            KIND_CODE => (text_l.to_f32() / 90.0).max(1.0) * 23.0 + 48.0
+            KIND_TABLE => std.num.max(table_rows.to_f32(), 1.0) * 36.0 + 10.0
             KIND_RULE => 20.0
             KIND_IMG => 320.0
-            _ => est_lines * 30.0
+            _ => est_lines * 32.0
         }
 
         let is_html_tbl = kind == KIND_TABLE && (flags & 1u32) != 0u32
@@ -955,6 +929,53 @@ pub fn serialize(d: Doc) -> str {
         out.push(d.source[src_pos..])
     }
     out
+}
+
+fn count_newline_bytes(s: str) -> u64 {
+    let n: u64 = 0u64
+    let b: [u8] = s
+    for i in 0..b.len() { if b[i] == 10u8 { n += 1u64 } }
+    n
+}
+
+pub fn refresh_line_numbers(mut d: Doc) {
+    let n = d.blocks.len()
+    if n == 0u64 { d.lines = 1u64; return }
+    let slen = d.source.len()
+    let line = 1u64
+    let src_pos = 0u64
+    for i in 0..n {
+        let b = d.blocks[i].clone()
+        let anchored = b.raw_end > b.raw_start && b.raw_end <= slen
+        if anchored {
+            let rs = std.num.min(b.raw_start, slen)
+            let re = std.num.min(b.raw_end, slen)
+            if rs >= src_pos {
+                line += count_newline_bytes(d.source[src_pos..rs])
+            } else if i > 0u64 {
+                let pb = d.blocks[i - 1u64].clone()
+                if pb.kind == KIND_LI && b.kind == KIND_LI { line += 1u64 } else { line += 2u64 }
+            }
+            d.blocks[i].line_start = line
+            let body = if !b.edited { d.source[rs..re].clone() } else { serialize_block_body(b) }
+            let nl = count_newline_bytes(body)
+            d.blocks[i].line_span = nl + 1u64
+            line += nl
+            if re > src_pos { src_pos = re }
+        } else {
+            if i > 0u64 {
+                let pb = d.blocks[i - 1u64].clone()
+                if pb.kind == KIND_LI && b.kind == KIND_LI { line += 1u64 } else { line += 2u64 }
+            }
+            d.blocks[i].line_start = line
+            let body = serialize_block_body(b)
+            let nl = count_newline_bytes(body)
+            d.blocks[i].line_span = nl + 1u64
+            line += nl
+        }
+    }
+    if src_pos < slen { line += count_newline_bytes(d.source[src_pos..slen]) }
+    d.lines = line
 }
 
 fn html_escape_text(s: str) -> str {

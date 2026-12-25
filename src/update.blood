@@ -128,6 +128,8 @@ pub fn load_path_internal(mut a: app.App, p: str) needs { ffi.Native, std.sys.Fs
     close_find(mut a)
     a.images.clear()
     a.table_scroll_x.clear()
+    a.table_drag_bi = -1i64
+    a.table_drag_mode = 0u32
     a.last_file_mtime = ffi.Native.get_file_mtime(p)
     a.notice = if a.doc.format == doc.FMT_TXT { i18n.get(a.lang).status_opened_txt.clone() }
         else if a.doc.format == doc.FMT_YAML { i18n.get(a.lang).status_opened_yaml.clone() }
@@ -175,7 +177,8 @@ pub fn persist(mut a: app.App) needs { std.sys.Fs, std.sys.Env } {
     a.session.scroll_ratio = current_scroll_ratio(a)
     a.session.theme_idx = a.theme_idx
     a.session.font_scale = a.font_scale
-    a.session.width_mode = a.width_mode
+    a.session.width_auto = a.width_auto
+    a.session.page_width = a.page_width
     a.session.sidebar_open = a.sidebar_open
     a.session.body_font = a.body_font.clone()
     a.session.code_font = a.code_font.clone()
@@ -211,6 +214,12 @@ pub fn relayout_keep_ratio(mut a: app.App) needs { ffi.Native } {
     let target = std.num.max(0.0, new_total - vp_h) * ratio
     a.scroll_spring.jump(target)
     a.viewport_y = target
+    a.doc_rev += 1u64
+}
+
+pub fn relayout_width_preview(mut a: app.App) needs { ffi.Native } {
+    let cw = app.content_width(a)
+    a.doc = layout.invalidate_width_or_font(mut a.cache, a.doc, cw)
     a.doc_rev += 1u64
 }
 
@@ -313,6 +322,7 @@ pub fn set_editing(mut a: app.App, on: bool) needs { ffi.Native, std.sys.Fs, std
             if save_current(mut a) {
                 a.editing = false
                 a.preedit = "".clone()
+                relayout_width_preview(mut a)
                 return
             }
         } else {
@@ -338,7 +348,7 @@ pub fn set_editing(mut a: app.App, on: bool) needs { ffi.Native, std.sys.Fs, std
     } else if on && a.editor.caret.block >= a.doc.blocks.len() {
         a.editor.caret = editor.Pos { block: 0u64, cell: 0u32, offset: 0u32 }
     }
-    a.doc_rev += 1u64
+    relayout_width_preview(mut a)
 }
 
 pub fn set_theme(mut a: app.App, idx_in: u64) needs { ffi.Native, std.sys.Fs, std.sys.Env } {

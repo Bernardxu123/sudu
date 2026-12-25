@@ -51,43 +51,47 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
         rrb(a.win, ox - 12.0, sy + 2.0, 2.0, bl.height - 6.0, 1.0, theme.rgba(0x80, 0x86, 0x90, 0.4))
         // Heading '#' hint on active heading edit block
         if b.kind == doc.KIND_H {
-            txtb(a.win, "#", ox - 24.0, sy + bl.text_y, 16.0, app.body_size(a), pal.text_muted, 0u32, 400u32, 0u32, 0u32)
+            let h_fs = app.body_size(a)
+            let h_bl = if bl.rich != 0u64 { ffi.Native.rich_first_baseline(bl.rich) } else { layout.font_size_for_block(h_fs, doc.KIND_H, b.level) * 1.28 * 0.78 }
+            let _ht = ffi.Native.draw_text_baseline(a.win, "#", ox - 24.0, sy + bl.text_y + h_bl, 16.0, h_fs, pal.text_muted, 0u32, 400u32, 0u32)
         }
     }
 
-    // List markers and checkboxes
-    let tx_off = bl.text_x
     if b.kind == doc.KIND_LI {
-        let indent = b.level.to_f32() * 18.0
-        let m_x = ox + indent
+        let fs_li = app.body_size(a)
+        let lh_li = layout.line_height_for(fs_li, app.line_mult(a), b.kind)
+        let bl_off = if bl.rich != 0u64 { ffi.Native.rich_first_baseline(bl.rich) } else { lh_li * 0.78 }
+        let baseline_y = sy + bl.text_y + bl_off
+        let glyph_cy = baseline_y - fs_li * 0.34
+        let indent = b.level.to_f32() * 20.0
+        let marker_w = layout.list_marker_width(b, fs_li)
         if b.is_task {
-            let box_x = m_x + 2.0
-            let box_y = sy + bl.text_y + 5.0
-            rrb(a.win, box_x, box_y, 15.0, 15.0, 4.0, if b.checked { pal.accent } else { pal.bg_surface })
-            ffi.Native.stroke_round_rect(a.win, box_x, box_y, 15.0, 15.0, 4.0, if b.checked { pal.accent } else { pal.border_strong }, 1.2)
+            let box_sz: f32 = 15.0
+            let box_x = ox + indent + (marker_w - box_sz) * 0.5
+            let box_y = glyph_cy - box_sz * 0.5
+            rrb(a.win, box_x, box_y, box_sz, box_sz, 4.0, if b.checked { pal.accent } else { pal.bg_surface })
+            ffi.Native.stroke_round_rect(a.win, box_x, box_y, box_sz, box_sz, 4.0, if b.checked { pal.accent } else { pal.border_strong }, 1.2)
             if b.checked {
-                view.icon(a.win, 17u32, box_x - 0.5, box_y - 1.0, 16.0, theme.rgb(0xFF, 0xFF, 0xFF))
+                view.icon(a.win, 17u32, box_x - 0.5, box_y - 0.5, 16.0, theme.rgb(0xFF, 0xFF, 0xFF))
             }
-            tx_off = 26.0 + indent
         } else if b.list_ordered && b.bullet != 0u32 {
-            txtb(a.win, "${b.list_num}.", m_x - 2.0, sy + bl.text_y, 24.0, app.body_size(a), pal.accent, 1u32, 600u32, 2u32, 0u32)
-            tx_off = 28.0 + indent
+            let _ht = ffi.Native.draw_text_baseline(a.win, "${b.list_num}.", ox + indent, baseline_y, marker_w, fs_li, pal.accent, 0u32, 500u32, 2u32)
         } else if b.bullet != 0u32 {
-            ffi.Native.draw_circle(a.win, m_x + 7.0, sy + bl.text_y + app.body_size(a) * 0.52, if b.level == 0u32 { 3.0 } else { 2.5 }, if b.level == 0u32 { pal.accent } else { pal.text_secondary })
-            tx_off = 24.0 + indent
+            ffi.Native.draw_circle(a.win, ox + indent + marker_w * 0.5, glyph_cy, if b.level == 0u32 { 3.0 } else { 2.5 }, if b.level == 0u32 { pal.accent } else { pal.text_secondary })
         }
     }
-    let final_tx = bl.text_x
-    if b.kind == doc.KIND_LI {
-        let indent = b.level.to_f32() * 18.0
-        if b.is_task { final_tx = 26.0 + indent }
-        else if b.list_ordered && b.bullet != 0u32 { final_tx = 28.0 + indent }
-        else if b.bullet != 0u32 { final_tx = 24.0 + indent }
-    }
-    let text_x_final = ox + final_tx
+    let text_x_final = ox + bl.text_x
     let text_y_final = sy + bl.text_y
 
-    // Search highlight backgrounds (under text)
+    let code_pill_bg = if theme.get(a.theme_idx).dark {
+        theme.mix_rgba(pal.bg_code, pal.text_secondary, 0.16)
+    } else {
+        theme.mix_rgba(pal.bg_code, pal.border_strong, 0.26)
+    }
+    if b.kind != doc.KIND_CODE && bl.rich != 0u64 {
+        ffi.Native.draw_rich_code_pills(a.win, bl.rich, text_x_final, text_y_final, code_pill_bg, 4.0)
+    }
+
     if has_hits {
         draw_search_highlights_for_block(mut a, bi, text_x_final, text_y_final, b, bl.rich, pal)
     }
@@ -200,21 +204,39 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
     let table_x = origin_tx + 1.0
     let table_w = std.num.max(bl.total_table_w - 2.0, 1.0)
 
-    // Row backgrounds: no zebra stripes — body rows sit on the paper itself; header rows get only a
-    // whisper of tint (plus semi-bold text and the strong hairline below). Hover stays subtle.
+    // Row backgrounds: no zebra stripes; header rows get a quiet tint with rounded top corners.
+    let header_bg = theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.72)
     for ri in 0..n_rows {
         let ry = bl.row_ys[ri]
         let rh = bl.row_hs[ri]
         if ry + rh < local_vis_top || ry > local_vis_bot { continue }
-        let hovered_row = a.table_hover_row.to_u64() == ri && a.mouse_x >= ox && a.mouse_x <= ox + cw && a.mouse_y >= sy && a.mouse_y <= sy + bl.table_body_h
-        if hovered_row {
+        let hovered_row = a.table_hover_row >= 0i64 && a.table_hover_row.to_u64() == ri && a.mouse_x >= ox && a.mouse_x <= ox + cw && a.mouse_y >= sy && a.mouse_y <= sy + bl.table_body_h
+        let is_header = header_end >= 0i64 && ri.to_i64() <= header_end
+        if is_header {
+            if ri == 0u64 {
+                rrb(a.win, table_x, sy + ry, table_w, rh, 6.0, header_bg)
+                ffi.Native.fill_rect(a.win, table_x, sy + ry + rh * 0.5, table_w, rh * 0.5, header_bg)
+            } else {
+                ffi.Native.fill_rect(a.win, table_x, sy + ry, table_w, rh, header_bg)
+            }
+        } else if hovered_row {
             ffi.Native.fill_rect(a.win, table_x, sy + ry, table_w, rh, pal.bg_hover)
-        } else if header_end >= 0i64 && ri.to_i64() <= header_end {
-            ffi.Native.fill_rect(a.win, table_x, sy + ry, table_w, rh, theme.mix_rgba(pal.bg_canvas, pal.bg_code, 0.55))
         }
     }
 
-    // Search highlight on cells for current block matches
+    let code_pill_bg = if theme.get(a.theme_idx).dark {
+        theme.mix_rgba(pal.bg_code, pal.text_secondary, 0.16)
+    } else {
+        theme.mix_rgba(pal.bg_code, pal.border_strong, 0.26)
+    }
+    for ci in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[ci]
+        if cg.y + cg.h < local_vis_top || cg.y > local_vis_bot { continue }
+        if cg.layout_h != 0u64 {
+            ffi.Native.draw_rich_code_pills(a.win, cg.layout_h, origin_tx + cg.text_x, sy + cg.text_y, code_pill_bg, 4.0)
+        }
+    }
+
     let n_matches = a.matches.len()
     if a.find_open && n_matches > 0u64 && b.kind == doc.KIND_TABLE {
         for ci in 0..bl.cells_geo.len() {
@@ -252,35 +274,58 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
         }
     }
 
-    // Hairlines: only a 1.5px border_strong rule under the header and 1px border_subtle
-    // separators between body rows. No vertical rules, no outer box — the table breathes.
-    if header_end >= 0i64 {
-        let hr = header_end.to_u64()
-        if hr < n_rows {
-            let hy = bl.row_ys[hr] + bl.row_hs[hr]
-            if hy >= local_vis_top - 6.0 && hy <= local_vis_bot + 6.0 {
-                ffi.Native.fill_rect(a.win, table_x, sy + hy - 0.25, table_w, 1.5, pal.border_strong)
+    let inner_right = origin_tx + bl.total_table_w - 1.0
+    let inner_bottom = bl.table_body_h - 1.0
+    for ci in 0..bl.cells_geo.len() {
+        let cg = bl.cells_geo[ci]
+        if cg.y + cg.h < local_vis_top || cg.y > local_vis_bot { continue }
+        let right_x = origin_tx + cg.x + cg.w
+        if right_x < inner_right - 0.5 {
+            ffi.Native.fill_rect(a.win, right_x, sy + cg.y, 1.0, cg.h, pal.border_subtle)
+        }
+        let bot_y = cg.y + cg.h
+        if bot_y < inner_bottom - 0.5 {
+            let cell_end_r: i64 = if cg.cell_index < b.cells.len() {
+                cg.row.to_i64() + std.num.max(b.cells[cg.cell_index].rowspan.to_u64(), 1u64).to_i64() - 1i64
+            } else { cg.row.to_i64() }
+            if header_end >= 0i64 && cell_end_r == header_end {
+                ffi.Native.fill_rect(a.win, origin_tx + cg.x, sy + bot_y - 0.25, cg.w + 1.0, 1.5, pal.border_strong)
+            } else {
+                ffi.Native.fill_rect(a.win, origin_tx + cg.x, sy + bot_y, cg.w + 1.0, 1.0, pal.border_subtle)
             }
         }
     }
-    for ri in 1..n_rows {
-        if header_end >= 0i64 && ri == header_end.to_u64() + 1u64 { continue }
-        let ry = bl.row_ys[ri]
-        if ry < local_vis_top - 6.0 || ry > local_vis_bot + 6.0 { continue }
-        ffi.Native.fill_rect(a.win, table_x, sy + ry - 1.0, table_w, 1.0, pal.border_subtle)
+    let frame_col = theme.mix_rgba(pal.border_subtle, pal.border_strong, 0.65)
+    ffi.Native.stroke_round_rect(a.win, origin_tx, sy, bl.total_table_w, bl.table_body_h, 6.0, frame_col, 1.0)
+
+    let max_sx = std.num.max(bl.total_table_w - cw, 0.0)
+    if bl.total_table_w > cw + 1.0 {
+        if scroll_x > 0.5 {
+            for fi in 0..4u64 {
+                let alpha = (4u64 - fi).to_f32() * 0.14
+                ffi.Native.fill_rect(a.win, ox + fi.to_f32() * 4.0, sy + 1.0, 4.0, bl.table_body_h - 2.0, theme.with_alpha(pal.bg_canvas, alpha))
+            }
+        }
+        if scroll_x < max_sx - 0.5 {
+            for fi in 0..4u64 {
+                let alpha = (4u64 - fi).to_f32() * 0.14
+                ffi.Native.fill_rect(a.win, ox + cw - (fi + 1u64).to_f32() * 4.0, sy + 1.0, 4.0, bl.table_body_h - 2.0, theme.with_alpha(pal.bg_canvas, alpha))
+            }
+        }
     }
 
     ffi.Native.pop_clip(a.win)
 
-    // Horizontal scrollbar bar for wide tables
     if bl.total_table_w > cw + 1.0 {
-        let track_y = sy + bl.height - 12.0
-        rrb(a.win, ox, track_y, cw, 4.0, 2.0, pal.bg_code)
-        let thumb_w = std.num.max(cw / bl.total_table_w * cw, 32.0)
-        let max_sx = std.num.max(bl.total_table_w - cw, 1.0)
-        let frac = scroll_x / max_sx
-        let tx = ox + (cw - thumb_w) * frac
-        rrb(a.win, tx, track_y, thumb_w, 4.0, 2.0, pal.border_strong)
+        let sb = layout.table_scrollbar_thumb(cw, bl.total_table_w, scroll_x)
+        let dragging = a.table_drag_bi == bi.to_i64()
+        let sb_hot = dragging || (a.mouse_x >= ox && a.mouse_x <= ox + cw && a.mouse_y >= sy + bl.table_body_h && a.mouse_y <= sy + bl.height + 4.0)
+        let bar_h: f32 = if sb_hot { 8.0 } else { 6.0 }
+        let track_y = sy + bl.table_body_h + (bl.height - bl.table_body_h - bar_h) * 0.5
+        let track_col = theme.mix_rgba(pal.bg_canvas, pal.border_strong, if sb_hot { 0.85 } else { 0.55 })
+        let thumb_col = if dragging { pal.accent } else if sb_hot { theme.mix_rgba(pal.text_secondary, pal.bg_canvas, 0.15) } else { theme.mix_rgba(pal.text_muted, pal.bg_canvas, 0.20) }
+        rrb(a.win, ox, track_y, cw, bar_h, bar_h * 0.5, track_col)
+        rrb(a.win, ox + sb.0, track_y, sb.1, bar_h, bar_h * 0.5, thumb_col)
     }
 
     // Caret inside active table cell in edit mode

@@ -129,7 +129,7 @@ pub fn script_tick(mut a: app.App, mode: str, step: u64, shot_dir: str) -> u64 n
             0u64 => {
                 a.settings_open = true
                 let before_ln = a.show_line_numbers
-                input.settings_click(mut a, a.win_w - 292.0 + 100.0, app.HEADER_H + 6.0 + 233.0)
+                input.settings_click(mut a, app.settings_px(a) + 170.0, app.settings_py(a) + 75.0)
                 let after_ln = a.show_line_numbers
                 std.sys.Stdio.write_out("FUNC line_number_toggle ${before_ln} -> ${after_ln}\n") catch { std.sys.IoError { .. } => {} }
                 a.settings_open = false

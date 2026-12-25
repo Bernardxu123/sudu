@@ -149,6 +149,7 @@ uint64_t sudu_rich_caret_rect(uint64_t h, uint64_t u8pos, uint32_t trailing, flo
 uint32_t sudu_rich_range_rects(uint64_t h, uint64_t start_u8, uint64_t end_u8, SuduRectF *out_rects, uint32_t max_rects);
 uint32_t sudu_rich_line_count(uint64_t h);
 uint64_t sudu_rich_line_info(uint64_t h, uint32_t line_idx, float *out_rect4, uint64_t *out_start_end_u8);
+float sudu_rich_first_baseline(uint64_t h);
 
 // Window & render lifecycle
 uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maximized, uint32_t dark, uint32_t client_lang);
@@ -184,9 +185,11 @@ void sudu_pop_clip(uint64_t win);
 void sudu_draw_circle(uint64_t win, float cx, float cy, float r, uint32_t rgba);
 void sudu_draw_icon(uint64_t win, uint32_t icon_id, float x, float y, float size, uint32_t rgba, float alpha);
 uint32_t sudu_draw_text(uint64_t win, const uint8_t *s, size_t n, float x, float y, float max_w, float size_pt, uint32_t rgba, uint32_t font_kind, uint32_t weight, uint32_t align, uint32_t vertical_center);
+uint32_t sudu_draw_text_baseline(uint64_t win, const uint8_t *s, size_t n, float x, float baseline_y, float max_w, float size_pt, uint32_t rgba, uint32_t font_kind, uint32_t weight, uint32_t align);
 uint32_t sudu_measure_text(uint64_t win, const uint8_t *s, size_t n, float max_w, float size_pt, uint32_t font_kind, uint32_t weight, float *out_h);
 void sudu_draw_rich(uint64_t win, uint64_t layout, float x, float y, float alpha);
 void sudu_draw_rich_bg_range(uint64_t win, uint64_t layout, float x, float y, uint64_t s0, uint64_t s1, uint32_t rgba, float radius);
+void sudu_draw_rich_code_pills(uint64_t win, uint64_t layout, float x, float y, uint32_t rgba, float radius);
 uint32_t sudu_rich_underline_color_range(uint64_t h, uint64_t s0, uint64_t s1, uint32_t rgba);
 
 // Font enumeration & custom font loading

@@ -11,7 +11,9 @@ pub struct App {
     pub lang: u64,
     pub theme_idx: u64,
     pub font_scale: f32,
-    pub width_mode: u64,
+    pub width_auto: bool,
+    pub page_width: f32,
+    pub width_dragging: bool,
     pub sidebar_open: bool,
     pub show_line_numbers: bool,
     pub body_font: str,
@@ -80,6 +82,10 @@ pub struct App {
     pub copied_at_ns: u64,
     pub table_scroll_x: Map<u64, f32>, // block index -> scroll x for wide tables
     pub table_hover_row: i64,
+    pub table_drag_bi: i64,
+    pub table_drag_mode: u32,
+    pub table_drag_anchor_x: f32,
+    pub table_drag_start_sx: f32,
 
     // Caret blink & timing
     pub last_edit_ns: u64,
@@ -134,10 +140,43 @@ pub fn KIND_TABLE_CONST() -> u32 { doc.KIND_TABLE }
 
 pub const LINENUM_W: f32 = 36.0
 
+pub fn linenum_font_size(a: App) -> f32 {
+    std.num.clamp(body_size(a) * 0.72, 10.5, 15.0)
+}
+
+fn linenum_digits(a: App) -> u64 {
+    let n = std.num.max(display_line_count(a.doc), 1u64)
+    let digits: u64 = 1u64
+    while n >= 10u64 { digits += 1u64; n = n / 10u64 }
+    std.num.clamp(digits, 2u64, 5u64)
+}
+
+pub fn block_display_lines(b: doc.Block) -> u64 {
+    if b.kind == doc.KIND_TABLE { return std.num.max(b.rows.to_u64(), 1u64) }
+    if b.kind == doc.KIND_CODE {
+        let raw = b.plain
+        if raw.is_empty() { return 1u64 }
+        let bs: [u8] = raw
+        let nl: u64 = 0u64
+        for i in 0..bs.len() { if bs[i] == 10u8 { nl += 1u64 } }
+        if bs.len() > 0u64 && bs[bs.len() - 1u64] == 10u8 && nl > 0u64 { return nl }
+        return nl + 1u64
+    }
+    1u64
+}
+
+pub fn display_line_count(d: doc.Doc) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..d.blocks.len() { n += block_display_lines(d.blocks[i]) }
+    std.num.max(n, 1u64)
+}
+
 pub fn linenum_width(a: App) -> f32 {
     if !a.show_line_numbers { return 0.0 }
-    let base: f32 = if a.doc.lines < 100u64 { 28.0 } else if a.doc.lines < 1000u64 { 36.0 } else if a.doc.lines < 10000u64 { 44.0 } else { 52.0 }
-    base * std.num.max(1.0, a.font_scale)
+    let fs = linenum_font_size(a)
+    let digit_w = fs * 0.56
+    let ui_k = 0.5 + 0.5 * a.font_scale
+    std.f32.ceil(8.0 * ui_k + linenum_digits(a).to_f32() * digit_w + 10.0 * ui_k)
 }
 
 pub const MIN_CONTENT_W: f32 = 360.0
@@ -166,22 +205,106 @@ pub fn body_size(a: App) -> f32 {
     theme.get(a.theme_idx).size * a.font_scale
 }
 
-pub fn content_max_width(a: App, base_width: f32) -> f32 {
-    let _b = base_width
-    match a.width_mode {
-        0u64 => 720.0
-        _ => 100000.0
+pub const PAGE_WIDTH_MIN: f32 = 520.0
+
+pub const PAGE_WIDTH_MAX: f32 = 1120.0
+
+pub const PAGE_WIDTH_SNAP: f32 = 24.0
+
+pub const SETTINGS_W: f32 = 340.0
+
+pub const SETTINGS_H: f32 = 516.0
+
+pub const SETTINGS_GAP: f32 = 14.0
+
+pub const SETTINGS_TRACK_X: f32 = 20.0
+
+pub const SETTINGS_TRACK_W: f32 = 300.0
+
+pub fn version() -> str { "1.3.0" }
+
+pub fn width_stop(index: u64) -> f32 {
+    match index {
+        0u64 => 640.0,
+        1u64 => 760.0,
+        2u64 => 920.0,
+        _ => PAGE_WIDTH_MAX
     }
 }
 
-pub fn content_width(a: App) -> f32 {
+pub fn width_stop_index(width: f32) -> i64 {
+    for i in 0..4u64 {
+        let d = width_stop(i) - width
+        if d > -0.5 && d < 0.5 { return i.to_i64() }
+    }
+    -1i64
+}
+
+pub fn snap_page_width(width: f32) -> f32 {
+    let v = std.num.clamp(width, PAGE_WIDTH_MIN, PAGE_WIDTH_MAX)
+    let best = 1e30
+    let snapped = v
+    for i in 0..4u64 {
+        let s = width_stop(i)
+        let d = s - v
+        let ad = if d < 0.0 { -d } else { d }
+        if ad < best { best = ad; snapped = s }
+    }
+    if best <= PAGE_WIDTH_SNAP { return snapped }
+    (v + 0.5).to_u32().to_f32()
+}
+
+fn page_width_inner(a: App) -> f32 {
     let side = if a.sidebar_open { SIDEBAR_W } else { 0.0 }
     let ln = linenum_width(a)
-    let side_pad = if a.width_mode == 2u64 { 20.0 } else if a.win_w < 720.0 { 24.0 } else { CONTENT_SIDE_PAD }
-    let avail = a.win_w - side - ln - side_pad * 2.0
-    let max_w = content_max_width(a, theme.get(a.theme_idx).width)
-    let floor_w = std.num.min(MIN_CONTENT_W, std.num.max(120.0, a.win_w - side - ln - 24.0))
-    std.num.clamp(avail, floor_w, std.num.max(floor_w, max_w))
+    (a.win_w - side - ln).max(MIN_CONTENT_W)
+}
+
+pub fn auto_page_width(a: App) -> f32 {
+    let pad: f32 = if a.show_line_numbers { 24.0 } else if a.win_w < 720.0 { 24.0 } else { CONTENT_SIDE_PAD }
+    std.num.min(std.num.max(page_width_inner(a) - pad * 2.0, MIN_CONTENT_W), PAGE_WIDTH_MAX)
+}
+
+pub fn full_page_width(a: App) -> f32 {
+    std.num.max(page_width_inner(a) - 40.0, MIN_CONTENT_W)
+}
+
+pub fn content_width(a: App) -> f32 {
+    if a.width_auto { return auto_page_width(a) }
+    let avail = full_page_width(a)
+    let target = std.num.clamp(a.page_width, PAGE_WIDTH_MIN, PAGE_WIDTH_MAX)
+    if target >= PAGE_WIDTH_MAX - 0.5 { return avail }
+    std.num.clamp(target, std.num.min(MIN_CONTENT_W, avail), avail)
+}
+
+pub fn page_width_readout(a: App) -> f32 {
+    content_width(a)
+}
+
+pub fn settings_px(a: App) -> f32 {
+    std.num.max(a.win_w - SETTINGS_W - SETTINGS_GAP, 8.0)
+}
+
+pub fn settings_py(a: App) -> f32 {
+    std.num.clamp(HEADER_H + 6.0, 8.0, std.num.max(a.win_h - STATUS_H - SETTINGS_H - 8.0, 8.0))
+}
+
+pub fn slider_target_width(a: App) -> f32 {
+    if a.width_auto {
+        std.num.clamp(auto_page_width(a), PAGE_WIDTH_MIN, PAGE_WIDTH_MAX)
+    } else {
+        std.num.clamp(a.page_width, PAGE_WIDTH_MIN, PAGE_WIDTH_MAX)
+    }
+}
+
+pub fn width_slider_x(a: App, width: f32) -> f32 {
+    let t = std.num.clamp((width - PAGE_WIDTH_MIN) / (PAGE_WIDTH_MAX - PAGE_WIDTH_MIN), 0.0, 1.0)
+    settings_px(a) + SETTINGS_TRACK_X + t * SETTINGS_TRACK_W
+}
+
+pub fn width_from_slider_x(a: App, x: f32) -> f32 {
+    let t = std.num.clamp((x - (settings_px(a) + SETTINGS_TRACK_X)) / SETTINGS_TRACK_W, 0.0, 1.0)
+    snap_page_width(PAGE_WIDTH_MIN + t * (PAGE_WIDTH_MAX - PAGE_WIDTH_MIN))
 }
 
 pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) -> App needs { ffi.Native, std.sys.Fs, std.sys.Env } {
@@ -212,7 +335,8 @@ pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) 
     let app = App {
         win, win_w: if s2.win_w < 1120.0 { 1200.0 } else { s2.win_w }, win_h: if s2.win_h < 680.0 { 800.0 } else { s2.win_h }, maximized: s2.maximized, focused: true,
         session: s2.clone(), lang, theme_idx: s2.theme_idx, font_scale: s2.font_scale,
-        width_mode: s2.width_mode, sidebar_open: s2.sidebar_open, show_line_numbers: s2.show_line_numbers,
+        width_auto: s2.width_auto, page_width: snap_page_width(s2.page_width), width_dragging: false,
+        sidebar_open: s2.sidebar_open, show_line_numbers: s2.show_line_numbers,
         body_font: s2.body_font, code_font: s2.code_font, font_rev: 1u64, offline: s2.offline,
         doc: d, env_prof: false, path: path_to_open.clone(), editing: cli_edit, editor: editor.Editor.new(), doc_rev: 1u64,
         cache: layout.new_cache(), temp_rich: 0u64,
@@ -228,6 +352,7 @@ pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) 
         settings_enter_ns: 0u64, quick_enter_ns: 0u64, find_enter_ns: 0u64,
         copied_block: -1i64, copied_at_ns: 0u64,
         table_scroll_x: Map.new<u64, f32>(), table_hover_row: -1i64,
+        table_drag_bi: -1i64, table_drag_mode: 0u32, table_drag_anchor_x: 0.0, table_drag_start_sx: 0.0,
         last_edit_ns: 0u64, last_save_ns: 0u64, notice: notice_s, notice_at_ns: now_ns(), last_frame_ns: now_ns(),
         caret_blink_on: true, preedit: "".clone(), preedit_cursor: 0u64, ime_composing: false,
         images: Map.new<u64, ImageSlot>(), next_task_id: 1u64,
@@ -248,8 +373,9 @@ pub fn init_app(win: u64, sess: session.Session, cli_path: str, cli_edit: bool) 
 }
 
 pub fn line_mult(a: App) -> f32 {
-    let t = theme.get(a.theme_idx)
-    t.line / (if t.id == 1u64 || t.id == 3u64 { 18.0 } else { 17.0 })
+    let v = theme.get(a.theme_idx).line
+    if a.editing { return std.num.min(v, 1.55) }
+    v
 }
 
 pub fn elapsed_ns(now: u64, since: u64) -> u64 {
@@ -265,5 +391,28 @@ fn welcome_markdown(lang: u64) -> str {
         "# 素读 · 像翻书一样读 Markdown\n\n> 打开一篇文档，然后忘掉界面。`Blood` 原生编译 · Direct2D / DirectWrite 渲染 · 无 Electron。\n\n---\n\n## 现在就能用的能力\n\n- **阅读与编辑一体**：点击右上角 **编辑** 或按 `Ctrl+E` 原位修改，`Ctrl+S` 原子保存。\n- **多种文本格式**：直接拖入或 `Ctrl+O` 打开 `.md`、`.markdown`、`.txt`、`.yaml`、`.yml`，支持 GBK / UTF-16 编码自动识别。\n- **侧边大纲与行号**：`Ctrl+B` 切换大纲；`Ctrl+Shift+L` 或设置面板开启/关闭**左侧行号**。\n- **网络图片自动显示**：支持 HTTPS 图片下载与本地磁盘缓存，可在设置里开启离线模式。\n- **中英双语界面**：设置面板一键切换 `中文 / English`（或按 `Alt+Shift+L`），默认跟随系统语言。\n\n## 表格与任务\n\n- [x] 原生 DirectWrite 富文本混排与 120Hz 弹簧滚动\n- [x] GFM 表格对齐与 HTML `colspan` / `rowspan` 合并单元格\n- [ ] 点击这一行左侧复选框，然后 `Ctrl+S` 保存\n\n| 指标 | 原版 Rust 版 | 本版（Blood） |\n| :--- | :---: | ---: |\n| 包体大小 | 12.12 MB | **~1 MB** |\n| 文档解析 (1 MB) | 10.88 ms | **~1.5 ms** |\n| 结构编辑复杂度 | O(N) 深拷贝 | **O(块大小) 局部替换** |\n\n```rust\n// 代码块右上角悬停可一键复制\npub fn hello_sudu() {\n    println!(\"Reading like a book.\");\n}\n```\n\n---\n\n按 `Ctrl+?` 或点击右上角 `?` 查看全部快捷键。\n"
     } else {
         "# Sudu · Read Markdown like a book\n\n> Open a document, then forget the interface. Compiled in **Blood** · Direct2D / DirectWrite · No Electron.\n\n---\n\n## What you can do right now\n\n- **Read & edit in place**: Click **Edit** or press `Ctrl+E`, save atomically with `Ctrl+S`.\n- **Multiple text formats**: Open `.md`, `.markdown`, `.txt`, `.yaml` and `.yml` files directly. UTF-8, UTF-16 and GBK auto-detected.\n- **Outline & line numbers**: `Ctrl+B` toggles the outline. `Ctrl+Shift+L` (or Settings) toggles the **line number gutter** on the left.\n- **Network images**: HTTPS images download in the background with local disk caching. Offline mode is one click away in Settings.\n- **Bilingual UI**: Switch `中文 / English` instantly in Settings or with `Alt+Shift+L`.\n\n## Tables & tasks\n\n- [x] Native DirectWrite rich text and spring-smoothed scrolling\n- [x] GFM tables and HTML `colspan` / `rowspan` merged cells\n- [ ] Click the checkbox on the left of this line, then press `Ctrl+S`\n\n| Metric | Rust edition | This edition (Blood) |\n| :--- | :---: | ---: |\n| Executable size | 12.12 MB | **~1 MB** |\n| Parse 1 MB | 10.88 ms | **~1.5 ms** |\n| Structural edit | O(N) deep clone | **Local block replace** |\n\n```rust\n// Hover the top-right corner of a code block to copy it\npub fn hello_sudu() {\n    println!(\"Reading like a book.\");\n}\n```\n\n---\n\nPress `Ctrl+?` or click `?` in the title bar for all shortcuts.\n"
+    }
+}
+
+test "page width presets snap near stops and keep custom pixels" {
+    assert width_stop(0u64) == 640.0 && width_stop(1u64) == 760.0 && width_stop(2u64) == 920.0 && width_stop(3u64) == 1120.0
+    assert snap_page_width(655.0) == 640.0
+    assert snap_page_width(738.0) == 760.0
+    assert snap_page_width(735.0) == 735.0
+    assert snap_page_width(908.0) == 920.0
+    assert snap_page_width(1098.0) == 1120.0
+    assert snap_page_width(400.0) == 520.0
+    assert snap_page_width(1400.0) == 1120.0
+    assert width_stop_index(760.0) == 1i64
+    assert width_stop_index(741.0) == -1i64
+    assert version() == "1.3.0"
+}
+
+test "display line numbers are continuous across blocks, code lines and table rows" {
+    provide { ffi.Native } {
+    let sample = doc.parse("# 标题\n\n段落一\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n", "t.md")
+    assert(display_line_count(sample) == 6u64)
+    assert(block_display_lines(sample.blocks[2u64]) == 2u64)
+    assert(block_display_lines(sample.blocks[3u64]) == 2u64)
     }
 }

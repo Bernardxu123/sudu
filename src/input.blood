@@ -125,7 +125,10 @@ pub fn handle_button_click(mut a: app.App, btn: u64) needs { ffi.Native, std.sys
                 ensure_font_catalog(mut a)
                 a.settings_open = true
                 a.settings_enter_ns = app.now_ns()
-            } else { a.settings_open = false }
+            } else {
+                finish_width_drag(mut a)
+                a.settings_open = false
+            }
             a.find_open = false
             a.quick_open = false
             a.about_open = false
@@ -137,6 +140,7 @@ pub fn handle_button_click(mut a: app.App, btn: u64) needs { ffi.Native, std.sys
         BTN_MAX => ffi.Native.toggle_maximize(a.win)
         BTN_CLOSE => request_close(mut a)
         BTN_ABOUT => {
+            finish_width_drag(mut a)
             a.about_open = !a.about_open
             a.settings_open = false
         }
@@ -297,6 +301,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
 
     // Escape layered dismissal
     if vk == 0x1Bu32 {
+        if a.width_dragging { finish_width_drag(mut a); return }
         if a.quick_open { a.quick_open = false; return }
         if a.about_open { a.about_open = false; return }
         if a.settings_open { a.settings_open = false; return }
@@ -312,6 +317,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
     }
 
     if ctrl {
+        if a.width_dragging { finish_width_drag(mut a); return }
         match vk {
             0x4Fu32 => { // O
                 if shift { action.can_leave(mut a, 3u64, "") } else { action.can_leave(mut a, 2u64, "") }
@@ -581,36 +587,70 @@ pub fn request_close(mut a: app.App) needs { ffi.Native, std.sys.Fs, std.sys.Env
     }
 }
 
+pub fn finish_width_drag(mut a: app.App) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if !a.width_dragging { return }
+    a.width_dragging = false
+    ffi.Native.set_cursor(a.win, 0u32)
+    action.relayout_width_preview(mut a)
+    action.persist(mut a)
+}
+
 pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
-    let panel_w: f32 = 300.0
-    let px = a.win_w - panel_w - 14.0
-    let py = app.HEADER_H + 6.0
-    if x < px || x > px + panel_w || y < py || y > py + 416.0 {
+    let px = app.settings_px(a)
+    let py = app.settings_py(a)
+    if x < px || x > px + app.SETTINGS_W || y < py || y > py + app.SETTINGS_H {
         a.settings_open = false
         return
     }
     let lx = x - px
     let ly = y - py
-    // Theme swatches: (18 + i*53, 42, 45, 34)
-    if ly >= 38.0 && ly <= 80.0 {
+    if lx >= 250.0 && lx <= 322.0 && ly >= 15.0 && ly <= 41.0 {
+        a.settings_open = false
+        a.about_open = true
+        return
+    }
+    if ly >= 48.0 && ly <= 102.0 {
+        if lx >= 20.0 && lx <= 114.0 {
+            a.sidebar_open = !a.sidebar_open
+            action.persist(mut a)
+            action.relayout_keep_ratio(mut a)
+            return
+        }
+        if lx >= 123.0 && lx <= 217.0 {
+            a.show_line_numbers = !a.show_line_numbers
+            a.session.show_line_numbers = a.show_line_numbers
+            action.relayout_keep_ratio(mut a)
+            action.persist(mut a)
+            return
+        }
+        if lx >= 226.0 && lx <= 320.0 {
+            if a.editing {
+                if a.editor.dirty { action.can_leave(mut a, 6u64, "") } else { action.set_editing(mut a, false) }
+            } else {
+                action.set_editing(mut a, true)
+            }
+            return
+        }
+        return
+    }
+    if ly >= 148.0 && ly <= 186.0 {
         for i in 0..5u64 {
-            let sx = 16.0 + i.to_f32() * 53.0
-            if lx >= sx && lx <= sx + 49.0 {
+            let sx = 18.0 + i.to_f32() * 61.0
+            if lx >= sx && lx <= sx + 60.0 {
                 action.set_theme(mut a, theme.ui_order(i))
                 return
             }
         }
         return
     }
-    // Font size steppers: minus (196,96,34,32), plus (238,96,34,32)
-    if ly >= 90.0 && ly <= 130.0 {
-        if lx >= 193.0 && lx <= 232.0 {
+    if ly >= 196.0 && ly <= 232.0 {
+        if lx >= 198.0 && lx < 232.0 {
             a.font_scale = std.num.clamp(a.font_scale - 0.05, 0.8, 1.6)
             action.relayout_keep_ratio(mut a)
             action.persist(mut a)
             return
         }
-        if lx >= 235.0 && lx <= 274.0 {
+        if lx >= 286.0 && lx <= 320.0 {
             a.font_scale = std.num.clamp(a.font_scale + 0.05, 0.8, 1.6)
             action.relayout_keep_ratio(mut a)
             action.persist(mut a)
@@ -618,41 +658,47 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         }
         return
     }
-    // Width segments: (128 + i*53, 138, 50, 32)
-    if ly >= 132.0 && ly <= 172.0 {
-        for i in 0..3u64 {
-            let wx = 125.0 + i.to_f32() * 53.0
-            if lx >= wx && lx <= wx + 55.0 {
-                a.width_mode = i
-                action.relayout_keep_ratio(mut a)
+    if ly >= 270.0 && ly <= 306.0 {
+        let slot_w: f32 = 59.2
+        for i in 0..5u64 {
+            let wx = 22.0 + i.to_f32() * slot_w
+            if lx >= wx && lx <= wx + slot_w {
+                if i == 4u64 {
+                    a.width_auto = true
+                } else {
+                    a.width_auto = false
+                    a.page_width = app.width_stop(i)
+                }
+                action.relayout_width_preview(mut a)
                 action.persist(mut a)
                 return
             }
         }
         return
     }
-    if ly >= 179.0 && ly <= 214.0 {
-        a.show_line_numbers = !a.show_line_numbers
-        a.session.show_line_numbers = a.show_line_numbers
-        action.relayout_keep_ratio(mut a)
-        action.persist(mut a)
+    if ly >= 308.0 && ly <= 342.0 && lx >= 10.0 && lx <= 330.0 {
+        a.width_auto = false
+        a.width_dragging = true
+        a.page_width = app.width_from_slider_x(a, x)
+        action.relayout_width_preview(mut a)
+        ffi.Native.set_cursor(a.win, 3u32)
         return
     }
-    if ly >= 214.0 && ly <= 250.0 {
+    if ly >= 364.0 && ly < 396.0 {
         a.session.auto_save = !a.session.auto_save
         action.persist(mut a)
         return
     }
-    if ly >= 250.0 && ly <= 288.0 {
+    if ly >= 396.0 && ly < 428.0 {
         a.offline = !a.offline
         action.persist(mut a)
         return
     }
-    if ly >= 300.0 && ly <= 338.0 {
+    if ly >= 446.0 && ly < 476.0 {
         action.toggle_lang(mut a)
         return
     }
-    if ly >= 340.0 && ly <= 373.0 {
+    if ly >= 478.0 && ly < 508.0 {
         let _cc = ffi.Native.clear_img_cache()
         a.notice = i18n.get(a.lang).status_clear_cache_done.clone()
         a.notice_at_ns = app.now_ns()
@@ -660,6 +706,7 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
     }
 }
 pub fn apply_inplace_fast(mut a: app.App, kind: u64, text: str) needs { ffi.Native } {
+    let prev_count = a.doc.blocks.len()
     let cb_id = if a.editor.caret.block < a.doc.blocks.len() { a.doc.blocks[a.editor.caret.block].id } else { 0u64 }
     if kind == 0u64 {
         editor.insert_text_inplace(mut a.doc, mut a.editor, text)
@@ -670,10 +717,15 @@ pub fn apply_inplace_fast(mut a: app.App, kind: u64, text: str) needs { ffi.Nati
     } else if kind == 3u64 {
         editor.backspace_inplace(mut a.doc, mut a.editor)
     }
-    if a.editor.caret.block < a.doc.blocks.len() {
-        layout.invalidate_block(mut a.cache, a.doc.blocks[a.editor.caret.block].id)
+    let id_changed = cb_id != 0u64 && a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].id != cb_id
+    if a.doc.blocks.len() != prev_count || id_changed {
+        layout.clear_cache(mut a.cache)
+    } else {
+        if a.editor.caret.block < a.doc.blocks.len() {
+            layout.invalidate_block(mut a.cache, a.doc.blocks[a.editor.caret.block].id)
+        }
+        if cb_id != 0u64 { layout.invalidate_block(mut a.cache, cb_id) }
     }
-    if cb_id != 0u64 { layout.invalidate_block(mut a.cache, cb_id) }
     a.doc_rev += 1u64
     a.last_edit_ns = app.now_ns()
     if !a.dragging_sel { ensure_caret_visible(mut a) }

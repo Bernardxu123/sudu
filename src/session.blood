@@ -5,7 +5,8 @@ pub struct Session {
     pub scroll_ratio: f32,
     pub theme_idx: u64,
     pub font_scale: f32,
-    pub width_mode: u64,
+    pub width_auto: bool,
+    pub page_width: f32,
     pub sidebar_open: bool,
     pub body_font: str,
     pub code_font: str,
@@ -20,7 +21,7 @@ pub struct Session {
 
 pub fn default_session() -> Session {
     Session {
-        last_path: "", scroll_ratio: 0.0, theme_idx: 1u64, font_scale: 1.0, width_mode: 1u64,
+        last_path: "", scroll_ratio: 0.0, theme_idx: 1u64, font_scale: 1.0, width_auto: true, page_width: 760.0,
         sidebar_open: false, body_font: "", code_font: "",
         win_w: 1120.0, win_h: 820.0, maximized: false,
         lang: 255u64, show_line_numbers: false, auto_save: true, offline: false,
@@ -145,7 +146,11 @@ pub fn parse_json_str(raw: str) -> Session {
     s.theme_idx = get_u64(raw, "theme_idx", s.theme_idx) % 5u64
     let fs = std.num.parse_f64(get_str(raw, "font_scale", "1.0")) catch { std.Malformed { .. } => 1.0 }
     s.font_scale = std.num.clamp(fs.to_f32(), 0.8, 1.6)
-    s.width_mode = std.num.min(get_u64(raw, "width_mode", 1u64), 2u64)
+    let legacy_mode = std.num.min(get_u64(raw, "width_mode", 1u64), 2u64)
+    s.width_auto = get_bool(raw, "width_auto", legacy_mode == 1u64)
+    let legacy_width: f32 = if legacy_mode == 0u64 { 640.0 } else if legacy_mode == 2u64 { 1120.0 } else { 760.0 }
+    let pw = std.num.parse_f64(get_str(raw, "page_width", "${legacy_width}")) catch { std.Malformed { .. } => legacy_width.to_f64() }
+    s.page_width = std.num.clamp(pw.to_f32(), 520.0, 1120.0)
     s.sidebar_open = get_bool(raw, "sidebar_open", false)
     s.body_font = get_str(raw, "body_font", "")
     if s.body_font == "null" { s.body_font = "" }
@@ -180,7 +185,7 @@ pub fn save(s: Session) needs { std.sys.Fs, std.sys.Env } {
 
 test "session roundtrip" {
     let mut_s = Session {
-        last_path: "D:\\测试\\a.md".clone(), scroll_ratio: 0.42, theme_idx: 1u64, font_scale: 1.0, width_mode: 1u64,
+        last_path: "D:\\测试\\a.md".clone(), scroll_ratio: 0.42, theme_idx: 1u64, font_scale: 1.0, width_auto: false, page_width: 884.0,
         sidebar_open: false, body_font: "MiSans".clone(), code_font: "", win_w: 1280.0, win_h: 900.0, maximized: true,
         lang: 1u64, show_line_numbers: true, auto_save: true, offline: true,
     }
@@ -188,6 +193,7 @@ test "session roundtrip" {
     assert r.last_path == "D:\\测试\\a.md"
     assert r.lang == 1u64 && r.show_line_numbers && r.offline && r.maximized
     assert r.scroll_ratio > 0.41 && r.scroll_ratio < 0.43
+    assert !r.width_auto && r.page_width > 883.0 && r.page_width < 885.0
 }
 
 pub fn session_file_path() -> str needs { std.sys.Env } {
@@ -206,7 +212,8 @@ pub fn to_json(s: Session) -> str {
     let of: bool = s.offline
     let sb: bool = s.sidebar_open
     let mx: bool = s.maximized
-    "{\n  \"last_path\": ${last},\n  \"scroll_ratio\": ${s.scroll_ratio},\n  \"theme_idx\": ${s.theme_idx},\n  \"font_scale\": ${s.font_scale},\n  \"width_mode\": ${s.width_mode},\n  \"sidebar_open\": ${sb},\n  \"body_font\": ${body},\n  \"code_font\": ${code},\n  \"window_size\": [${s.win_w}, ${s.win_h}],\n  \"maximized\": ${mx},\n  \"lang\": ${s.lang},\n  \"show_line_numbers\": ${nl},\n  \"auto_save\": ${au},\n  \"offline\": ${of}\n}\n"
+    let wa: bool = s.width_auto
+    "{\n  \"last_path\": ${last},\n  \"scroll_ratio\": ${s.scroll_ratio},\n  \"theme_idx\": ${s.theme_idx},\n  \"font_scale\": ${s.font_scale},\n  \"width_auto\": ${wa},\n  \"page_width\": ${s.page_width},\n  \"sidebar_open\": ${sb},\n  \"body_font\": ${body},\n  \"code_font\": ${code},\n  \"window_size\": [${s.win_w}, ${s.win_h}],\n  \"maximized\": ${mx},\n  \"lang\": ${s.lang},\n  \"show_line_numbers\": ${nl},\n  \"auto_save\": ${au},\n  \"offline\": ${of}\n}\n"
 }
 
 test "Session JSON roundtrip preserves settings" {
@@ -215,10 +222,17 @@ test "Session JSON roundtrip preserves settings" {
     s0.lang = 1u64
     s0.show_line_numbers = true
     s0.last_path = "D:\\docs\\测试.md"
+    s0.width_auto = false
+    s0.page_width = 833.0
     let js = to_json(s0)
     let s1 = parse_json_str(js)
     assert(s1.theme_idx == 4u64)
     assert(s1.lang == 1u64)
     assert(s1.show_line_numbers == true)
     assert(s1.last_path == s0.last_path)
+    assert(!s1.width_auto && s1.page_width > 832.0 && s1.page_width < 834.0)
+    let legacy = parse_json_str("{\n \"width_mode\": 1,\n \"sidebar_open\": false\n}\n")
+    assert(legacy.width_auto && legacy.page_width > 759.0)
+    let legacy_full = parse_json_str("{\n \"width_mode\": 2\n}\n")
+    assert(!legacy_full.width_auto && legacy_full.page_width > 1119.0)
 }

@@ -599,8 +599,17 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_RBUTTONDOWN:
         case WM_MBUTTONDOWN: {
             SetFocus(hwnd);
+            if (msg == WM_MBUTTONDOWN) SetCapture(hwnd);
             SuduEvent e{}; e.kind = (msg == WM_RBUTTONDOWN) ? SEV_MOUSE_RBUTTON_DOWN : SEV_MOUSE_DOWN;
             e.button = (msg == WM_RBUTTONDOWN) ? 2 : 1; e.mods = mods_now();
+            int lx, ly; to_logical((int)(short)LOWORD(lp), (int)(short)HIWORD(lp), lx, ly);
+            e.x = lx; e.y = ly;
+            push_event(c, e);
+            return 0;
+        }
+        case WM_MBUTTONUP: {
+            ReleaseCapture();
+            SuduEvent e{}; e.kind = SEV_MOUSE_UP; e.button = 1; e.mods = mods_now();
             int lx, ly; to_logical((int)(short)LOWORD(lp), (int)(short)HIWORD(lp), lx, ly);
             e.x = lx; e.y = ly;
             push_event(c, e);
@@ -622,7 +631,7 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL: {
             int d = GET_WHEEL_DELTA_WPARAM(wp);
-            SuduEvent e{}; e.kind = SEV_MOUSE_WHEEL; e.mods = mods_now();
+            SuduEvent e{}; e.kind = SEV_MOUSE_WHEEL; e.button = (msg == WM_MOUSEHWHEEL) ? 1u : 0u; e.mods = mods_now();
             POINT pt{(int)(short)LOWORD(lp), (int)(short)HIWORD(lp)};
             ScreenToClient(hwnd, &pt);
             int lx, ly; to_logical(pt.x, pt.y, lx, ly);
@@ -1196,6 +1205,31 @@ uint32_t sudu_draw_text(uint64_t win, const uint8_t *s, size_t n, float x, float
     return (uint32_t)std::lround(m.height);
 }
 
+uint32_t sudu_draw_text_baseline(uint64_t win, const uint8_t *s, size_t n, float x, float baseline_y, float max_w, float size_pt, uint32_t rgba, uint32_t font_kind, uint32_t weight, uint32_t align) {
+    WindowCtx *c = ctx_from_u64(win);
+    if (!c || !c->dc || n == 0) return 0;
+    ensure_format(c, size_pt, font_kind, weight);
+    uint64_t key = (uint64_t)std::lround(size_pt * 10.0f) + (uint64_t)font_kind * 10000000ull + (uint64_t)weight * 100000000000ull;
+    auto it = c->format_cache.find(key);
+    if (it == c->format_cache.end()) return 0;
+    std::wstring w = utf8_to_wide(s, n);
+    IDWriteTextLayout *lay = nullptr;
+    if (c->dw_fac->CreateTextLayout(w.c_str(), (UINT32)w.size(), it->second, max_w > 0 ? max_w : 100000.0f, 10000.0f, &lay) != S_OK) return 0;
+    if (align == 1) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    else if (align == 2) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+    DWRITE_LINE_METRICS lm{};
+    UINT32 got = 0;
+    float bl_off = size_pt * 0.8f;
+    if (lay->GetLineMetrics(&lm, 1, &got) == S_OK && got > 0 && lm.baseline > 0.0f) bl_off = lm.baseline;
+    DWRITE_TEXT_METRICS m{};
+    lay->GetMetrics(&m);
+    D2D1_COLOR_F col = unpack_rgba(rgba);
+    c->solid->SetColor(&col);
+    c->dc->DrawTextLayout(D2D1::Point2F(x, baseline_y - bl_off), lay, c->solid, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    lay->Release();
+    return (uint32_t)std::lround(m.height);
+}
+
 uint32_t sudu_measure_text(uint64_t win, const uint8_t *s, size_t n, float max_w, float size_pt, uint32_t font_kind, uint32_t weight, float *out_h) {
     WindowCtx *c = ctx_from_u64(win);
     if (!c || n == 0) return 0;
@@ -1290,7 +1324,7 @@ uint64_t sudu_rich_create(
     dwf->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size_pt, lang_id == 0 ? L"zh-cn" : L"en-us", &fmt);
     if (!fmt) dwf->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size_pt, L"en-us", &fmt);
     if (!fmt) return 0;
-    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WHOLE_WORD);
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
     if (ff) {
         IDWriteTextFormat1 *tf1 = nullptr;
         if (fmt->QueryInterface(__uuidof(IDWriteTextFormat1), (void**)&tf1) == S_OK) {
@@ -1379,6 +1413,15 @@ float sudu_rich_width(uint64_t h) {
     DWRITE_TEXT_METRICS m{};
     rl->layout->GetMetrics(&m);
     return m.width;
+}
+
+float sudu_rich_first_baseline(uint64_t h) {
+    if (!h) return 0;
+    auto *rl = reinterpret_cast<RichLayout*>(h);
+    DWRITE_LINE_METRICS lm{};
+    UINT32 got = 0;
+    if (rl->layout->GetLineMetrics(&lm, 1, &got) == S_OK && got > 0 && lm.baseline > 0.0f) return lm.baseline;
+    return rl->line_h * 0.78f;
 }
 
 uint64_t sudu_rich_u16_to_u8(uint64_t h, uint32_t u16pos) {
@@ -1648,6 +1691,34 @@ void sudu_draw_rich_bg_range(uint64_t win, uint64_t layout, float x, float y, ui
         const DWRITE_HIT_TEST_METRICS &m = hms[i];
         if (m.width > 0.0f && m.height > 0.0f) {
             sudu_fill_round_rect(win, x + m.left, y + m.top, m.width, m.height, radius, rgba);
+        }
+    }
+}
+
+void sudu_draw_rich_code_pills(uint64_t win, uint64_t layout, float x, float y, uint32_t rgba, float radius) {
+    if (!win || !layout) return;
+    auto *rl = reinterpret_cast<RichLayout*>(layout);
+    float target_h = std::max(rl->size_pt * 1.24f, 16.0f);
+    float bl_off = rl->line_h * 0.78f;
+    for (size_t si = 0; si < rl->role_spans.size(); si++) {
+        const auto &sp = rl->role_spans[si];
+        if (sp.role != 2u || sp.we <= sp.ws) continue;
+        UINT32 count = 0;
+        rl->layout->HitTestTextRange(sp.ws, sp.we - sp.ws, 0.0f, 0.0f, nullptr, 0, &count);
+        if (count == 0) continue;
+        std::vector<DWRITE_HIT_TEST_METRICS> hms(count);
+        UINT32 got = 0;
+        if (FAILED(rl->layout->HitTestTextRange(sp.ws, sp.we - sp.ws, 0.0f, 0.0f, hms.data(), count, &got))) continue;
+        uint32_t n = got < count ? got : count;
+        for (uint32_t i = 0; i < n; i++) {
+            const DWRITE_HIT_TEST_METRICS &m = hms[i];
+            if (m.width <= 0.0f || m.height <= 0.0f) continue;
+            float ph = std::min(target_h, std::max(m.height - 2.0f, 14.0f));
+            float py = m.top + bl_off - rl->size_pt * 0.28f - ph * 0.5f;
+            if (m.height >= ph + 2.0f) {
+                py = std::max(m.top + 1.0f, std::min(py, m.top + m.height - ph - 1.0f));
+            }
+            sudu_fill_round_rect(win, x + m.left - 2.0f, y + py, m.width + 4.0f, ph, radius, rgba);
         }
     }
 }

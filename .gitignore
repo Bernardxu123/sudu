@@ -6,3 +6,7 @@ shots/
 *.tmp
 tools/embed_res.exe
 sudu_dev.exe
+*.pdb
+__pycache__/
+*.pyc
+sudu_next.exe

@@ -22,7 +22,12 @@ pub fn apply_palette_to_layouts(mut a: app.App) needs { ffi.Native } {
 fn build_preedit_rich(mut a: app.App, bi: u64, pre_text: str, caret_off: u32) -> u64 needs { ffi.Native } {
     let b = a.doc.blocks[bi]
     let fs = if a.doc.format != doc.FMT_MD { app.body_size(a) * 0.94 } else { layout.font_size_for_block(app.body_size(a), b.kind, b.level) }
-    let lh = (fs * app.line_mult(a)).max(fs * 1.35)
+    let lm = app.line_mult(a)
+    let lh = if a.doc.format != doc.FMT_MD {
+        std.num.max(fs * std.num.min(lm, 1.66), fs * 1.35)
+    } else {
+        layout.line_height_for(fs, lm, b.kind)
+    }
     let at = std.num.min(caret_off.to_u64(), b.plain.len())
     let txt = "${b.plain[0..at]}${pre_text}${b.plain[at..]}"
     let spans: Vec<ffi.TextSpan> = []
@@ -41,12 +46,6 @@ pub fn draw_body(mut a: app.App) needs { ffi.Native } {
     let body_h = action.body_view_h(a)
     let body_top = app.HEADER_H
     ffi.Native.push_clip(a.win, side, body_top, a.win_w - side, body_h)
-
-    // Line number gutter background (muted contrast column on far left of document pane)
-    if a.show_line_numbers {
-        ffi.Native.fill_rect(a.win, side, body_top, ln_w, body_h, pal.bg_sidebar)
-        ffi.Native.fill_rect(a.win, side + ln_w - 1.0, body_top, 1.0, body_h, pal.border_subtle)
-    }
 
     let origin_x = action.content_origin_x(a)
     let cw = app.content_width(a)
@@ -84,7 +83,7 @@ pub fn draw_body(mut a: app.App) needs { ffi.Native } {
 
     // Draw line numbers for visible blocks (outside main text clip so not covered by code bg)
     if a.show_line_numbers {
-        draw_line_numbers(mut a, first_bi, drawn_last_bi, side, ln_w, body_h, body_top, origin_x)
+        draw_line_numbers(mut a, first_bi, drawn_last_bi, side, ln_w, body_h, body_top)
     }
 
     // Floating scrollbar (6px, right side of document area)
@@ -165,38 +164,120 @@ pub fn draw_header(mut a: app.App) needs { ffi.Native } {
 
 
 
-fn draw_line_numbers(mut a: app.App, first_bi: u64, last_bi: u64, side_x: f32, ln_w: f32, body_h: f32, body_top: f32, origin_x: f32) needs { ffi.Native } {
+fn draw_line_numbers(mut a: app.App, first_bi: u64, last_bi: u64, side_x: f32, ln_w: f32, body_h: f32, body_top: f32) needs { ffi.Native } {
     let pal = a.pal
     ffi.Native.push_clip(a.win, side_x, body_top, ln_w - 1.0, body_h)
+    let ui_k = 0.5 + 0.5 * a.font_scale
+    let fs_ln = app.linenum_font_size(a)
+    let right_pad = 10.0 * ui_k
+    let num_x = side_x + 4.0 * ui_k
+    let num_w = ln_w - 4.0 * ui_k - right_pad
+    if num_w < 1.0 { ffi.Native.pop_clip(a.win); return }
+    let normal_col = theme.mix_rgba(pal.bg_canvas, pal.text_secondary, 0.55)
+    let next_ln: u64 = 1u64
+    for k in 0..first_bi {
+        if k < a.doc.blocks.len() { next_ln += app.block_display_lines(a.doc.blocks[k]) }
+    }
     let bi = first_bi
     let drawn_lines = Map.new<u64, bool>()
     while bi <= last_bi && bi < a.doc.blocks.len() {
         let by = doc.block_y(a.doc, bi, layout.BLOCK_GAP) - a.viewport_y + app.HEADER_H
         let b = a.doc.blocks[bi]
         let bh = b.height_px
+        let top_ln = next_ln
+        next_ln += app.block_display_lines(b)
         if by + bh > body_top && by < body_top + body_h {
-            let fs = app.body_size(a) * 0.70
-            // If block spans multiple source lines (code/paragraph wrap), draw source line_start at block top
-            // and additional source line numbers spaced by code line height when in code block
-            let top_ln = b.line_start
             if b.kind == doc.KIND_CODE {
                 let lines_txt = b.plain.split("\n")
                 let fs_code = app.body_size(a)
-                let lh_code = std.num.max(fs_code * app.line_mult(a), fs_code * 1.35)
+                let lh_code = layout.line_height_for(fs_code, app.line_mult(a), doc.KIND_CODE)
+                let raw: [u8] = b.plain
+                let rich_h: u64 = 0u64
                 let pad_top: f32 = 34.0
-                for li in 0..std.num.min(lines_txt.len(), 500u64) {
-                    let sy = by + pad_top + li.to_f32() * lh_code + 2.0
-                    if sy >= body_top && sy < body_top + body_h - 14.0 {
-                        let ln_num = top_ln + b.code_fence_lines.to_u64() + li
+                if a.cache.entries.get_view(b.id) is .Some(bl) {
+                    rich_h = bl.rich
+                    if bl.text_y > 0.0 { pad_top = bl.text_y }
+                }
+                let active_li: i64 = -1i64
+                if a.editing && bi == a.editor.caret.block {
+                    let lim = std.num.min(b.plain.len(), a.editor.caret.offset.to_u64())
+                    let nl: i64 = 0i64
+                    for qi in 0..lim { if raw[qi] == 10u8 { nl += 1i64 } }
+                    active_li = nl
+                }
+                if rich_h != 0u64 {
+                    let starts: Vec<u64> = [0u64]
+                    for qi in 0..raw.len() {
+                        if raw[qi] == 10u8 && qi + 1u64 < raw.len() { starts.push(qi + 1u64) }
+                    }
+                    let logical_total = std.num.min(starts.len(), 900u64)
+                    for li in 0..logical_total {
+                        let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+                        let _cr = ffi.Native.rich_caret_rect(rich_h, starts[li], 0u32, mut rbuf)
+                        let bl_y = by + pad_top + rbuf[1] + lh_code * 0.78
+                        if bl_y + fs_ln * 0.25 >= body_top && bl_y - fs_ln < body_top + body_h && bl_y <= by + bh + 0.5 {
+                            let ln_num = top_ln + li
+                            if !drawn_lines.contains(ln_num) {
+                                drawn_lines.insert(ln_num, true)
+                                let active = active_li == li.to_i64()
+                                let col = if active { pal.accent } else { normal_col }
+                                let weight: u32 = if active { 500u32 } else { 400u32 }
+                                let _ht = ffi.Native.draw_text_baseline(a.win, "${ln_num}", num_x, bl_y, num_w, fs_ln, col, 1u32, weight, 2u32)
+                            }
+                        }
+                    }
+                } else {
+                    for li in 0..std.num.min(lines_txt.len(), 500u64) {
+                        let bl_y = by + pad_top + li.to_f32() * lh_code + lh_code * 0.78
+                        if bl_y + fs_ln * 0.25 < body_top || bl_y - fs_ln >= body_top + body_h || bl_y > by + bh + 0.5 { continue }
+                        let ln_num = top_ln + li
                         if !drawn_lines.contains(ln_num) {
                             drawn_lines.insert(ln_num, true)
-                            txt(a.win, "${ln_num}", side_x + 2.0, sy, ln_w - 8.0, fs, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
+                            let active = active_li == li.to_i64()
+                            let col = if active { pal.accent } else { normal_col }
+                            let weight: u32 = if active { 500u32 } else { 400u32 }
+                            let _ht = ffi.Native.draw_text_baseline(a.win, "${ln_num}", num_x, bl_y, num_w, fs_ln, col, 1u32, weight, 2u32)
                         }
                     }
                 }
+            } else if b.kind == doc.KIND_TABLE {
+                let row_ys: Vec<f32> = []
+                let row_hs: Vec<f32> = []
+                if a.cache.entries.get_view(b.id) is .Some(bl) {
+                    row_ys = bl.row_ys.clone()
+                    row_hs = bl.row_hs.clone()
+                }
+                let active_row: i64 = -1i64
+                if a.editing && bi == a.editor.caret.block && a.editor.caret.cell < b.cells.len() {
+                    active_row = b.cells[a.editor.caret.cell].row.to_i64()
+                }
+                let rc = std.num.min(row_ys.len(), row_hs.len())
+                for ri in 0..rc {
+                    let bl_y = by + row_ys[ri] + row_hs[ri] * 0.5 + fs_ln * 0.34
+                    if bl_y + fs_ln * 0.25 >= body_top && bl_y - fs_ln < body_top + body_h && bl_y <= by + bh + 0.5 {
+                        let active = active_row == ri.to_i64()
+                        let col = if active { pal.accent } else { normal_col }
+                        let weight: u32 = if active { 500u32 } else { 400u32 }
+                        let _ht = ffi.Native.draw_text_baseline(a.win, "${top_ln + ri}", num_x, bl_y, num_w, fs_ln, col, 1u32, weight, 2u32)
+                    }
+                }
             } else {
-                if by + 4.0 >= body_top - 8.0 {
-                    txt(a.win, "${top_ln}", side_x + 2.0, by + 6.0, ln_w - 8.0, fs, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
+                let text_y: f32 = 6.0
+                let rich_h: u64 = 0u64
+                if a.cache.entries.get_view(b.id) is .Some(bl) {
+                    text_y = bl.text_y
+                    rich_h = bl.rich
+                }
+                let fs_block = if a.doc.format != doc.FMT_MD { app.body_size(a) * 0.94 } else { layout.font_size_for_block(app.body_size(a), b.kind, b.level) }
+                let lm_eff = if a.doc.format != doc.FMT_MD { std.num.min(app.line_mult(a), 1.66) } else { app.line_mult(a) }
+                let lh_block = if a.doc.format != doc.FMT_MD { std.num.max(fs_block * lm_eff, fs_block * 1.35) } else { layout.line_height_for(fs_block, lm_eff, b.kind) }
+                let bl_off = if rich_h != 0u64 { ffi.Native.rich_first_baseline(rich_h) } else { lh_block * 0.78 }
+                let bl_y = by + text_y + bl_off
+                if bl_y + fs_ln * 0.25 >= body_top && bl_y - fs_ln < body_top + body_h {
+                    let active = a.editing && bi == a.editor.caret.block
+                    let col = if active { pal.accent } else { normal_col }
+                    let weight: u32 = if active { 500u32 } else { 400u32 }
+                    let _ht = ffi.Native.draw_text_baseline(a.win, "${top_ln}", num_x, bl_y, num_w, fs_ln, col, 1u32, weight, 2u32)
                 }
             }
         }

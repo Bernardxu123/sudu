@@ -711,6 +711,17 @@ fn rebuild_meta_after_structural(mut d: doc.Doc) {
         } else { in_list = false; next_num = 1u32 }
     }
     doc.rebuild_metadata_headings_only(mut d)
+    doc.refresh_line_numbers(mut d)
+    let used_ids = Set.new<u64>()
+    for i in 0..d.blocks.len() {
+        let id = d.blocks[i].id
+        if id == 0u64 || used_ids.contains(id) {
+            id = d.next_id
+            d.next_id += 1u64
+            d.blocks[i].id = id
+        }
+        used_ids.insert(id)
+    }
     let w: u64 = 0
     for i in 0..d.blocks.len() {
         let b = d.blocks[i]
@@ -1691,5 +1702,59 @@ test "editing an empty 0-byte markdown doc inserts and undoes cleanly" {
         assert(d2.blocks[0u64].kind == doc.KIND_H && d2.blocks[0u64].level == 1u32)
         assert(d2.blocks[1u64].kind == doc.KIND_P && d2.blocks[1u64].plain == "正文")
         assert(doc.serialize(d2) == "# 标题\n\n正文")
+    }
+}
+
+test "structural edits refresh physical line numbers and total lines" {
+    provide { ffi.Native } {
+        let d0 = doc.parse("alpha\n\nbeta\n\ngamma\n", "t.md")
+        let ed0 = editor.Editor.new()
+        ed0.caret = editor.Pos { block: 1u64, cell: 0u32, offset: 3u32 }
+        let pair = editor.insert_text(ed0, d0, "\n")
+        let d1 = pair.0
+        assert(d1.blocks.len() == 4u64)
+        let out = doc.serialize(d1)
+        let counts: [u8] = out
+        let nl: u64 = 0u64
+        for i in 0..counts.len() { if counts[i] == 10u8 { nl += 1u64 } }
+        assert(d1.lines == nl + 1u64)
+        assert(d1.blocks[0u64].line_start == 1u64)
+        for i in 1..d1.blocks.len() {
+            assert(d1.blocks[i].line_start > d1.blocks[i - 1u64].line_start)
+        }
+        assert(d1.blocks[0u64].id == d0.blocks[0u64].id)
+        assert(d1.blocks[3u64].id == d0.blocks[2u64].id)
+    }
+}
+
+test "editing heading quote and list items does not double markdown prefixes" {
+    provide { ffi.Native } {
+        let src = "# Title\n\n> Quote\n\n- Item A\n  - Nested B\n\n1. First\n2. Second\n\n- [ ] Task\n"
+        let d0 = doc.parse(src, "t.md")
+        let ed0 = editor.Editor.new()
+        let cur_d = d0
+        let cur_e = ed0
+        for bi in 0..cur_d.blocks.len() {
+            cur_e.caret = editor.Pos { block: bi, cell: 0u32, offset: cur_d.blocks[bi].plain.len().to_u32() }
+            cur_e.anchor = editor.clear_anchor(cur_e.caret)
+            let p = editor.insert_text(cur_e, cur_d, "!")
+            cur_d = p.0
+            cur_e = p.1
+        }
+        let out = doc.serialize(cur_d)
+        assert(out.contains("# Title!"))
+        assert(!out.contains("# # "))
+        assert(out.contains("> Quote!"))
+        assert(!out.contains("> > "))
+        assert(out.contains("- Item A!"))
+        assert(!out.contains("- - "))
+        assert(out.contains("  - Nested B!"))
+        assert(!out.contains("  -   - "))
+        assert(out.contains("1. First!"))
+        assert(!out.contains("1. 1. "))
+        assert(out.contains("2. Second!"))
+        assert(!out.contains("2. 2. "))
+        assert(out.contains("- [ ] Task!"))
+        assert(!out.contains("[ ] [ ]"))
     }
 }

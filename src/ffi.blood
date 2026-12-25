@@ -51,6 +51,7 @@ pub extern service Native {
     fn pop_clip(win: u64) = "sudu_pop_clip"
     fn draw_icon(win: u64, id: u32, x: f32, y: f32, size: f32, rgba: u32, alpha: f32) = "sudu_draw_icon"
     fn draw_text(win: u64, s: [u8], x: f32, y: f32, max_w: f32, size: f32, rgba: u32, font_kind: u32, weight: u32, align: u32, vcenter: u32) -> u32 = "sudu_draw_text"
+    fn draw_text_baseline(win: u64, s: [u8], x: f32, baseline_y: f32, max_w: f32, size: f32, rgba: u32, font_kind: u32, weight: u32, align: u32) -> u32 = "sudu_draw_text_baseline"
     fn measure_text(win: u64, s: [u8], max_w: f32, size: f32, font_kind: u32, weight: u32, mut out_h: [f32]) -> u32 = "sudu_measure_text"
 
     fn rich_create(text: [u8], spans: [TextSpan], max_w: f32, size: f32, line_h: f32, color: u32, font_kind: u32, mono_id: u64, lang: u32) -> u64 = "sudu_rich_create"
@@ -64,8 +65,10 @@ pub extern service Native {
     fn rich_range_rects(h: u64, s0: u64, s1: u64, mut out: [RectF]) -> u32 = "sudu_rich_range_rects"
     fn rich_line_count(h: u64) -> u32 = "sudu_rich_line_count"
     fn rich_line_info(h: u64, line: u32, mut out_rect: [f32], mut out_se: [u64]) -> u64 = "sudu_rich_line_info"
+    fn rich_first_baseline(h: u64) -> f32 = "sudu_rich_first_baseline"
     fn draw_rich(win: u64, layout: u64, x: f32, y: f32, alpha: f32) = "sudu_draw_rich"
     fn draw_rich_bg_range(win: u64, layout: u64, x: f32, y: f32, s0: u64, s1: u64, rgba: u32, radius: f32) = "sudu_draw_rich_bg_range"
+    fn draw_rich_code_pills(win: u64, layout: u64, x: f32, y: f32, rgba: u32, radius: f32) = "sudu_draw_rich_code_pills"
     fn rich_set_link_color(h: u64, rgba: u32) = "sudu_rich_set_link_color"
     fn rich_set_default_color(h: u64, rgba: u32) = "sudu_rich_set_default_color"
     fn rich_set_palette(h: u64, def_c: u32, link_c: u32, code_fg: u32, muted_c: u32, str_c: u32, num_c: u32) = "sudu_rich_set_palette"

@@ -19,6 +19,12 @@ pub fn ensure_caret_drag_scroll(mut a: app.App) needs { ffi.Native } {
 
 fn f32_abs(v: f32) -> f32 { if v < 0.0 { -v } else { v } }
 
+fn table_scroll_x_for(a: app.App, bi: u64, total_w: f32, cw: f32) -> f32 {
+    if total_w <= cw + 1.0 { return 0.0 }
+    let raw = a.table_scroll_x.get(bi) catch { std.NotFound { .. } => 0.0 }
+    std.num.clamp(raw, 0.0, std.num.max(total_w - cw, 0.0))
+}
+
 pub fn find_link_at_point(mut a: app.App, wx: f32, wy: f32) -> str needs { ffi.Native } {
     let origin_x = action.content_origin_x(a)
     let cw = app.content_width(a)
@@ -30,10 +36,11 @@ pub fn find_link_at_point(mut a: app.App, wx: f32, wy: f32) -> str needs { ffi.N
     let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
     if bl.rich == 0u64 || bl.kind == doc.KIND_TABLE || bl.kind == doc.KIND_CODE { return "" }
     let b = a.doc.blocks[bi]
-    let tx = bl.text_x + list_marker_offset(b)
+    let by = doc.block_y(a.doc, bi, layout.BLOCK_GAP)
+    let tx = bl.text_x
     let ty = bl.text_y
     let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
-    let off_u8 = ffi.Native.rich_hit_test(bl.rich, local_x - tx, ly - ty, mut rbuf)
+    let off_u8 = ffi.Native.rich_hit_test(bl.rich, local_x - tx, (ly - by) - ty, mut rbuf)
     // Walk runs accumulating lengths to find run containing byte offset
     let pos: u64 = 0
     for ri in 0..b.runs.len() {
@@ -110,12 +117,11 @@ pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi
     let ly = doc_local_y - by
 
     if bl.kind == doc.KIND_TABLE {
-        let hit_cell = layout.hit_cell_in_table(bl, local_x, ly, 0.0)
+        let scroll_x = table_scroll_x_for(a, bi, bl.total_table_w, cw)
+        let hit_cell = layout.hit_cell_in_table(bl, local_x, ly, scroll_x)
         if hit_cell.0 && hit_cell.1.cell_index < u64.MAX {
             let cg = hit_cell.1
-            let cell = a.doc.blocks[bi].cells[cg.cell_index]
-            let rel_x = local_x - (cg.x - (cg.text_x - cg.x)) + 0.0
-            let text_off_x = local_x - cg.text_x
+            let text_off_x = (local_x + scroll_x) - cg.text_x
             let text_off_y = ly - cg.text_y
             let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
             let off_u8 = ffi.Native.rich_hit_test(cg.layout_h, text_off_x, text_off_y, mut rbuf)
@@ -127,7 +133,7 @@ pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi
     if bl.kind == doc.KIND_RULE || bl.kind == doc.KIND_IMG {
         return editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
     }
-    let text_x_local = bl.text_x + list_marker_offset(a.doc.blocks[bi])
+    let text_x_local = bl.text_x
     let text_y_local = bl.text_y
     if bl.rich != 0u64 {
         let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
@@ -144,6 +150,9 @@ pub fn list_marker_offset(b: doc.Block) -> f32 {
 }
 
 pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl: bool) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.width_dragging { input.finish_width_drag(mut a) }
+    a.table_drag_bi = -1i64
+    a.table_drag_mode = 0u32
     a.mouse_x = x
     a.mouse_y = y
     let shift = (mods & 2u32) != 0u32
@@ -255,10 +264,13 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
         }
     }
 
-    // Checkbox click: marker offset x in [-22..+4] when line-number gutter offsets
     if b.kind == doc.KIND_LI && b.is_task {
-        let cb_x = b.level.to_f32() * 18.0 - 2.0
-        if input.hit_rect(local_x, ly, cb_x, 2.0, 26.0, 28.0) {
+        let fs_cb = app.body_size(a)
+        let indent = b.level.to_f32() * 20.0
+        let marker_w = layout.list_marker_width(b, fs_cb)
+        let cb_bl = if bl.rich != 0u64 { ffi.Native.rich_first_baseline(bl.rich) } else { layout.line_height_for(fs_cb, app.line_mult(a), b.kind) * 0.78 }
+        let cb_y = bl.text_y + cb_bl - fs_cb * 0.34 - 12.0
+        if input.hit_rect(local_x, ly, indent - 2.0, cb_y, marker_w + 4.0, 24.0) {
             input.apply_edit_pair(mut a, editor.apply_checkbox_edit(a.editor, a.doc, bi))
             a.last_edit_ns = app.now_ns()
             return
@@ -266,12 +278,38 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
     }
 
     if b.kind == doc.KIND_TABLE {
-        // Check cell click -> set caret in that cell (if editing, or double click to enter edit)
-        let hc = layout.hit_cell_in_table(bl, local_x, ly, 0.0)
+        let scroll_x = table_scroll_x_for(a, bi, bl.total_table_w, cw)
+        if bl.total_table_w > cw + 1.0 {
+            if button == 1u32 && local_x >= 0.0 && local_x <= cw && ly >= 0.0 && ly <= bl.height {
+                a.table_drag_bi = bi.to_i64()
+                a.table_drag_mode = 2u32
+                a.table_drag_anchor_x = x
+                a.table_drag_start_sx = scroll_x
+                ffi.Native.set_cursor(a.win, 3u32)
+                return
+            }
+            if button == 0u32 && local_x >= 0.0 && local_x <= cw && ly >= bl.table_body_h && ly <= bl.height + 4.0 {
+                let sb = layout.table_scrollbar_thumb(cw, bl.total_table_w, scroll_x)
+                let start_sx = scroll_x
+                if local_x < sb.0 - 2.0 || local_x > sb.0 + sb.1 + 2.0 {
+                    let track_span = std.num.max(cw - sb.1, 1.0)
+                    let target_thumb_x = std.num.clamp(local_x - sb.1 * 0.5, 0.0, track_span)
+                    start_sx = target_thumb_x / track_span * sb.2
+                    a.table_scroll_x.insert(bi, start_sx)
+                }
+                a.table_drag_bi = bi.to_i64()
+                a.table_drag_mode = 1u32
+                a.table_drag_anchor_x = x
+                a.table_drag_start_sx = start_sx
+                ffi.Native.set_cursor(a.win, 2u32)
+                return
+            }
+        }
+        if button == 1u32 { return }
+        let hc = layout.hit_cell_in_table(bl, local_x, ly, scroll_x)
         if hc.0 && hc.1.cell_index < u64.MAX {
             let cg = hc.1
-            let cell = b.cells[cg.cell_index]
-            let text_off_x = local_x - cg.text_x
+            let text_off_x = (local_x + scroll_x) - cg.text_x
             let text_off_y = ly - cg.text_y
             let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
             let off_u8 = ffi.Native.rich_hit_test(cg.layout_h, text_off_x, text_off_y, mut rbuf)
@@ -282,12 +320,12 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
                 a.editor.caret = pos
                 a.dragging_sel = true
             } else {
-                // Read mode: link or cell text selection
                 start_read_selection(mut a, pos, shift)
             }
             return
         }
     }
+    if button == 1u32 { return }
 
     let pos = hit_doc_point(mut a, x, y)
 
@@ -316,6 +354,45 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
 pub fn on_mouse_move(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
     a.mouse_x = x
     a.mouse_y = y
+    if a.width_dragging {
+        if ffi.Native.left_button_down(a.win) == 0u64 {
+            input.finish_width_drag(mut a)
+            return
+        }
+        let nw = app.width_from_slider_x(a, x)
+        if nw != a.page_width {
+            a.page_width = nw
+            a.width_auto = false
+            action.relayout_width_preview(mut a)
+        }
+        return
+    }
+    if a.table_drag_bi >= 0i64 {
+        if a.table_drag_mode == 1u32 && ffi.Native.left_button_down(a.win) == 0u64 {
+            on_mouse_up(mut a)
+            return
+        }
+        let bi = a.table_drag_bi.to_u64()
+        if bi >= a.doc.blocks.len() || a.doc.blocks[bi].kind != doc.KIND_TABLE {
+            on_mouse_up(mut a)
+            return
+        }
+        let cw = app.content_width(a)
+        let bl = layout.ensure_block(mut a.cache, mut a.doc, bi, cw, app.body_size(a), app.line_mult(a), a.win, a.font_rev, false, 0u32, "", a.pal, a.lang)
+        let sb = layout.table_scrollbar_thumb(cw, bl.total_table_w, a.table_drag_start_sx)
+        if sb.2 <= 0.0 {
+            on_mouse_up(mut a)
+            return
+        }
+        let nsx: f32 = if a.table_drag_mode == 1u32 {
+            let track_span = std.num.max(cw - sb.1, 1.0)
+            std.num.clamp(a.table_drag_start_sx + (x - a.table_drag_anchor_x) / track_span * sb.2, 0.0, sb.2)
+        } else {
+            std.num.clamp(a.table_drag_start_sx - (x - a.table_drag_anchor_x), 0.0, sb.2)
+        }
+        a.table_scroll_x.insert(bi, nsx)
+        return
+    }
     if a.dragging_sel {
         if ffi.Native.left_button_down(a.win) == 0u64 {
             on_mouse_up(mut a)
@@ -327,9 +404,42 @@ pub fn on_mouse_move(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys
         ensure_caret_drag_scroll(mut a)
         return
     }
+    a.table_hover_row = -1i64
+    let origin_x = action.content_origin_x(a)
+    let cw = app.content_width(a)
+    let local_x = x - origin_x
+    if y >= app.HEADER_H && y < a.win_h - app.STATUS_H && local_x >= 0.0 && local_x <= cw {
+        let doc_y = (y - app.HEADER_H) + a.viewport_y
+        if doc_y >= 0.0 {
+            let bi = doc.block_at_y(a.doc, doc_y, layout.BLOCK_GAP)
+            if bi < a.doc.blocks.len() && a.doc.blocks[bi].kind == doc.KIND_TABLE {
+                if a.cache.entries.get_view(a.doc.blocks[bi].id) is .Some(bl) {
+                    let ly = doc_y - doc.block_y(a.doc, bi, layout.BLOCK_GAP)
+                    if ly >= 0.0 && ly <= bl.table_body_h {
+                        for ri in 0..std.num.min(bl.row_ys.len(), bl.row_hs.len()) {
+                            if ly >= bl.row_ys[ri] && ly < bl.row_ys[ri] + bl.row_hs[ri] {
+                                a.table_hover_row = ri.to_i64()
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
-pub fn on_mouse_up(mut a: app.App) {
+pub fn on_mouse_up(mut a: app.App) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
+    if a.width_dragging {
+        input.finish_width_drag(mut a)
+        return
+    }
+    if a.table_drag_bi >= 0i64 {
+        a.table_drag_bi = -1i64
+        a.table_drag_mode = 0u32
+        ffi.Native.set_cursor(a.win, 0u32)
+        return
+    }
     if a.dragging_sel {
         if !editor.has_selection(a.editor) {
             a.editor.anchor = editor.clear_anchor(a.editor.caret)

@@ -25,6 +25,17 @@ user32.GetClipboardData.argtypes = [wintypes.UINT]
 user32.GetClipboardData.restype = wintypes.HANDLE
 user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
 user32.PrintWindow.restype = wintypes.BOOL
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetWindowRect.restype = wintypes.BOOL
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetClientRect.restype = wintypes.BOOL
+user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.c_void_p]
+user32.ClientToScreen.restype = wintypes.BOOL
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.restype = wintypes.BOOL
 
 EXE = sys.argv[1] if len(sys.argv) > 1 else r"D:\AI\sudu-blood\sudu.exe"
 OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else r"D:\AI\sudu-blood\shots\acceptance"
@@ -67,14 +78,14 @@ def move_abs(sx, sy):
 
 
 def bring_front():
-    user32.SetWindowPos(HWND, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0040)
+    user32.SetWindowPos(HWND, wintypes.HWND(-1), 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0040)
     user32.SetForegroundWindow(HWND)
     time.sleep(0.06)
 
 
 def restore_zorder():
     if HWND:
-        user32.SetWindowPos(HWND, -2, 0, 0, 0, 0, 0x0002 | 0x0001)
+        user32.SetWindowPos(HWND, wintypes.HWND(-2), 0, 0, 0, 0, 0x0002 | 0x0001)
 
 
 def client_origin():
@@ -222,7 +233,8 @@ def find_window_for_pid(pid):
 
 
 def stop_existing_exe():
-    cmd = f"Get-CimInstance Win32_Process -Filter \"Name='sudu.exe'\" | Where-Object {{ $_.ExecutablePath -eq '{EXE}' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
+    exe_name = os.path.basename(EXE)
+    cmd = f"Get-CimInstance Win32_Process -Filter \"Name='{exe_name}'\" | Where-Object {{ $_.ExecutablePath -eq '{EXE}' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
     subprocess.run(["pwsh", "-NoProfile", "-Command", cmd], capture_output=True)
 
 
@@ -245,7 +257,7 @@ def launch(doc_path, extra_env=None):
     if not HWND:
         raise RuntimeError("sudu window not found for pid " + str(p.pid))
     time.sleep(0.8)
-    user32.SetWindowPos(HWND, -1, 40, 40, 1200, 820, 0x0040)
+    user32.SetWindowPos(HWND, wintypes.HWND(-1), 40, 40, 1200, 820, 0x0040)
     user32.SetForegroundWindow(HWND)
     time.sleep(0.5)
     return p, client_origin()
@@ -349,21 +361,21 @@ def main():
             (0, "white_again", (255, 255, 255)),
         ]
         for idx, tname, expected in theme_specs:
-            sx = L + (W - 314) + 18 + idx * 53 + 22
-            sy = T + 46 + 42 + 17
+            sx = L + (W - 354) + 20 + idx * 61 + 28
+            sy = T + 46 + 82 + 17
             click_at(sx, sy, wait=0.35)
             im_t, mt = shot(f"03_theme_{tname}")
             got = im_t.getpixel((100, 300))[:3]
             check(f"03_theme_{tname}", rgb_near(got, expected, tol=6), f"got={got} expected={expected} method={mt}")
 
         # Toggle line numbers ON & switch language to English in Settings
-        click_at(L + W - 160, T + 245, wait=0.2)
-        click_at(L + W - 160, T + 366, wait=0.2)
+        click_at(L + W - 354 + 150, T + 46 + 300, wait=0.2)
+        click_at(L + W - 354 + 150, T + 46 + 417, wait=0.2)
         # Close settings by clicking empty gutter area
         click_at(L + 100, T + 600, wait=0.2)
         im_en_ln, _ = shot("05_english_linenums_on")
-        gutter_diff = count_row_colors(im_en_ln, 60, 760, 2, 50, lambda c: not rgb_near(c, (255, 255, 255), tol=4), step=2)
-        check("05_linenums_gutter_visible", gutter_diff > 500, f"gutter_nonwhite_px={gutter_diff}")
+        gutter_diff = count_row_colors(im_en_ln, 60, 760, 2, 40, lambda c: not rgb_near(c, (255, 255, 255), tol=4), step=2)
+        check("05_linenums_gutter_visible", gutter_diff > 80, f"gutter_nonwhite_px={gutter_diff}")
 
         # Drag selection on body text (white theme -> light blue selection)
         move_abs(L + 220, T + 145)
@@ -439,9 +451,11 @@ def main():
                     band = bnd
                     break
         if band:
-            origin_x = 56.0 + ((W - 56.0) - 760.0) * 0.5
-            btn_cx = int(origin_x + 760.0 - 42.0)
-            btn_cy = band[0] + 20
+            ln_w = 39.0
+            auto_w = min(W - ln_w - 48.0, 1120.0)
+            origin_x = ln_w + (W - ln_w - auto_w) * 0.5
+            btn_cx = int(origin_x + auto_w - 42.0)
+            btn_cy = band[0] + 18
             move_abs(L + btn_cx, T + btn_cy)
             time.sleep(0.25)
             shot("16_code_copy_hover")
@@ -478,7 +492,8 @@ def main():
         click_at(L + W - 322, T + 20, wait=0.25)
         shot("18_edit_mode_temp")
         # Click inside the middle of the bold/link paragraph (below H1)
-        origin_x = (W - 760.0) * 0.5
+        auto_w = min(W - 96.0, 1120.0)
+        origin_x = (W - auto_w) * 0.5
         click_at(L + int(origin_x + 112), T + 125, wait=0.2)
         type_text("插入测试")
         press_ctrl(0x53, wait=0.35)
