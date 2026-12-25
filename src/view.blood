@@ -120,9 +120,9 @@ pub fn draw_header(mut a: app.App) needs { ffi.Native } {
     }
     let fname = if a.path.is_empty() { s.app_name.clone() } else { doc.path_file_name(a.path) }
     let fname_max_w = std.num.max(a.win_w - left_x - 560.0, 100.0)
-    txt(a.win, fname, left_x, 6.0, fname_max_w, 13.0, pal.text_secondary, 0u32, 500u32, 0u32, 1u32)
+    txt(a.win, fname, left_x, 7.0, fname_max_w, 13.5, pal.text_secondary, 0u32, 300u32, 0u32, 1u32)
     if a.editor.dirty {
-        let fw = layout.measure_text_w(a.win, fname, 13.0, 0u32, 500u32)
+        let fw = layout.measure_text_w(a.win, fname, 13.5, 2u32, 300u32)
         ffi.Native.draw_circle(a.win, left_x + std.num.min(fw, fname_max_w) + 10.0, 20.0, 3.0, pal.accent)
     }
 
@@ -155,12 +155,12 @@ pub fn draw_header(mut a: app.App) needs { ffi.Native } {
     let seg_x = px + a.mode_pill_spring.x * seg_w
     rr(a.win, seg_x + 3.0, 9.0, seg_w - 6.0, 22.0, 11.0, pal.bg_surface)
     let read_on = !a.editing
-    // Left segment (Read): fixed icon at px+12, label at px+32 (width 38, left aligned)
+    // Left segment (Read): fixed icon at px+12, label at px+31 (width 40, left aligned)
     icon(a.win, 2u32, px + 12.0, 12.5, 15.0, if read_on { pal.accent } else { pal.text_secondary })
-    txt(a.win, s.read_mode, px + 32.0, 6.0, 38.0, 12.0, if read_on { pal.text_primary } else { pal.text_secondary }, 0u32, if read_on { 600u32 } else { 400u32 }, 0u32, 1u32)
-    // Right segment (Edit): fixed icon at px+88, label at px+108 (width 38, left aligned)
+    txt(a.win, s.read_mode, px + 31.0, 7.0, 40.0, 13.0, if read_on { pal.text_primary } else { pal.text_secondary }, 0u32, if read_on { 400u32 } else { 300u32 }, 0u32, 1u32)
+    // Right segment (Edit): fixed icon at px+88, label at px+107 (width 40, left aligned)
     icon(a.win, 3u32, px + 88.0, 12.5, 15.0, if a.editing { pal.accent } else { pal.text_secondary })
-    txt(a.win, s.edit_mode, px + 108.0, 6.0, 38.0, 12.0, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, if a.editing { 600u32 } else { 400u32 }, 0u32, 1u32)
+    txt(a.win, s.edit_mode, px + 107.0, 7.0, 40.0, 13.0, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, if a.editing { 400u32 } else { 300u32 }, 0u32, 1u32)
 }
 
 
@@ -211,7 +211,7 @@ pub fn draw_sidebar(mut a: app.App) needs { ffi.Native } {
     ffi.Native.fill_rect(a.win, 0.0, app.HEADER_H, app.SIDEBAR_W, a.win_h - app.HEADER_H, pal.bg_sidebar)
     ffi.Native.fill_rect(a.win, app.SIDEBAR_W - 1.0, app.HEADER_H, 1.0, a.win_h - app.HEADER_H, pal.border_subtle)
     let s = i18n.get(a.lang)
-    txt(a.win, s.outline, 16.0, app.HEADER_H + 12.0, 120.0, 12.5, pal.text_secondary, 0u32, 600u32, 0u32, 0u32)
+    txt(a.win, s.outline, 16.0, app.HEADER_H + 12.0, 120.0, 13.0, pal.text_secondary, 0u32, 400u32, 0u32, 0u32)
     txt(a.win, "${a.doc.headings.len()}", app.SIDEBAR_W - 44.0, app.HEADER_H + 12.0, 28.0, 12.0, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
 
     if a.doc.headings.len() == 0u64 {
@@ -239,7 +239,7 @@ pub fn draw_sidebar(mut a: app.App) needs { ffi.Native } {
             if is_act { rr(a.win, 6.0, row_y + 6.0, 3.0, 16.0, 1.5, pal.accent) }
             let indent = std.num.min((h.level - 1u64).to_f32() * 13.0, 52.0)
             let col = if is_act { pal.text_primary } else { pal.text_secondary }
-            txt(a.win, h.text, 16.0 + indent, row_y, app.SIDEBAR_W - 24.0 - indent, 12.5, col, 0u32, if is_act { 600u32 } else { 400u32 }, 0u32, 1u32)
+            txt(a.win, h.text, 16.0 + indent, row_y, app.SIDEBAR_W - 24.0 - indent, 13.0, col, 0u32, if is_act { 400u32 } else { 300u32 }, 0u32, 1u32)
         }
         row_y += 30.0
     }

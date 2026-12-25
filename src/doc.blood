@@ -814,7 +814,9 @@ fn link_str(pool: str, off: u32, len: u32) -> str {
 
 pub fn prefix_y(d: Doc, idx_exclusive: u64) -> f32 {
     let sum: u64 = 0
-    let i: u64 = idx_exclusive
+    let n = d.heights_fen.len()
+    if n == 0u64 { return 0.0 }
+    let i: u64 = std.num.min(idx_exclusive, n - 1u64)
     while i > 0 {
         sum += d.heights_fen[i]
         i -= i & ((0i64 - i.to_i64()).to_u64())
@@ -827,7 +829,7 @@ fn push_fen_entry(mut d: Doc, idx: u64, signed_delta: i64) {
     let i: u64 = idx + 1u64
     while i < n {
         let cur: i64 = d.heights_fen[i].to_i64() + signed_delta
-        d.heights_fen[i] = cur.to_u64()
+        d.heights_fen[i] = if cur < 0i64 { 0u64 } else { cur.to_u64() }
         i += i & ((0i64 - i.to_i64()).to_u64())
     }
 }
@@ -886,6 +888,7 @@ pub fn rebuild_heights_fen(mut d: Doc) {
 pub fn rebuild_metadata_full(mut d: Doc) {
     rebuild_all_words(mut d)
     rebuild_headings_only(mut d)
+    rebuild_heights_fen(mut d)
     d.rev += 1u64
 }
 
@@ -1117,7 +1120,9 @@ pub fn set_block_height(mut d: Doc, idx: u64, new_h: f32) {
     let old_units: i64 = (d.blocks[idx].height_px * 64.0).to_i64()
     let new_units: i64 = (nh * 64.0).to_i64()
     d.blocks[idx].height_px = nh
-    if old_units != new_units {
+    if d.heights_fen.len() != d.blocks.len() + 1u64 {
+        rebuild_heights_fen(mut d)
+    } else if old_units != new_units {
         push_fen_entry(mut d, idx, new_units - old_units)
     }
 }

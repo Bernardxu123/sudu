@@ -2,7 +2,7 @@ namespace testdrv
 
 pub fn autosave_tick(mut a: app.App, t_now: u64) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
     if a.editing && a.editor.dirty && a.session.auto_save && !a.path.is_empty() {
-        if a.last_edit_ns > 0u64 && t_now - a.last_edit_ns > 1_500_000_000u64 && t_now - a.last_save_ns > 1_200_000_000u64 {
+        if a.last_edit_ns > 0u64 && app.elapsed_ns(t_now, a.last_edit_ns) > 1_500_000_000u64 && app.elapsed_ns(t_now, a.last_save_ns) > 1_200_000_000u64 {
             action.save_current(mut a)
             return true
         }
@@ -11,7 +11,7 @@ pub fn autosave_tick(mut a: app.App, t_now: u64) -> bool needs { ffi.Native, std
 }
 
 pub fn external_tick(mut a: app.App, t_now: u64) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
-    if t_now - a.last_mtime_check_ns < 1_000_000_000u64 { return false }
+    if app.elapsed_ns(t_now, a.last_mtime_check_ns) < 1_000_000_000u64 { return false }
     a.last_mtime_check_ns = t_now
     if a.path.is_empty() || a.path == "quickstart.md" { return false }
     let mt = ffi.Native.get_file_mtime(a.path)

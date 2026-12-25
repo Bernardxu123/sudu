@@ -121,7 +121,7 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
             let cy = text_y_final + rbuf[1]
             let ch_h = std.num.max(rbuf[3], 16.0)
             let now = app.now_ns()
-            let show_caret = (now - a.last_edit_ns) < 650_000_000u64 || ((now / 530_000_000u64) % 2u64) == 0u64 || a.preedit.len() > 0u64
+            let show_caret = app.elapsed_ns(now, a.last_edit_ns) < 650_000_000u64 || ((now / 530_000_000u64) % 2u64) == 0u64 || a.preedit.len() > 0u64
             if show_caret {
                 rrb(a.win, cx, cy, 1.8, ch_h, 1.0, pal.accent)
             }
@@ -131,7 +131,7 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
 
     if b.kind == doc.KIND_CODE {
         let is_hovered_blk = a.mouse_x >= ox - 6.0 && a.mouse_x <= ox + cw + 6.0 && a.mouse_y >= sy && a.mouse_y <= sy + bl.height
-        let is_copied = a.copied_block == bi.to_i64() && (app.now_ns() - a.copied_at_ns) < 1_530_000_000u64
+        let is_copied = a.copied_block == bi.to_i64() && app.elapsed_ns(app.now_ns(), a.copied_at_ns) < 1_530_000_000u64
         if is_hovered_blk || is_copied {
             // Copy button rect relative to (ox, sy): x in [cw - 76, cw - 8], y in [8, 32] -> 68 x 24.
             // The hit-test rect in mouse.blood must use exactly (cw - 76.0, 8.0, 68.0, 24.0).
@@ -294,7 +294,7 @@ fn draw_table_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view
                 ffi.Native.rich_caret_rect(cg.layout_h, off, 0u32, mut rbuf)
                 let cx = origin_tx + cg.text_x + rbuf[0]
                 let cy = sy + cg.text_y + rbuf[1]
-                let show_caret = (app.now_ns() - a.last_edit_ns) < 650_000_000u64 || ((app.now_ns() / 530_000_000u64) % 2u64) == 0u64
+                let show_caret = app.elapsed_ns(app.now_ns(), a.last_edit_ns) < 650_000_000u64 || ((app.now_ns() / 530_000_000u64) % 2u64) == 0u64
                 if show_caret { rrb(a.win, cx, cy, 1.8, std.num.max(rbuf[3], 16.0), 1.0, pal.accent) }
             }
         }

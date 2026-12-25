@@ -689,7 +689,8 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     wc.lpfnWndProc = SuduWndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+    wc.hIcon = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+    wc.hIconSm = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     wc.lpszClassName = L"SuduBloodWindow";
     RegisterClassExW(&wc);
 
@@ -711,9 +712,9 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     DragAcceptFiles(hwnd, TRUE);
 
     // Set icon from executable resource (ID 1)
-    HICON hico = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 64, 64, 0);
+    HICON hico = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
     if (hico) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hico);
-    HICON hico_s = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, 0);
+    HICON hico_s = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     if (hico_s) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hico_s);
 
     int cornerPref = DWMWCP_ROUND;

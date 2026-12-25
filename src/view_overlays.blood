@@ -139,7 +139,7 @@ pub fn draw_find_bar(mut a: app.App) needs { ffi.Native } {
     let sys_anim = ffi.Native.query_anim_pref() != 0u64
     let off_y: f32 = 0.0
     if sys_anim && a.find_enter_ns > 0u64 {
-        let t = ((app.now_ns() - a.find_enter_ns).to_f32() / 140_000_000.0).min(1.0)
+        let t = (app.elapsed_ns(app.now_ns(), a.find_enter_ns).to_f32() / 140_000_000.0).min(1.0)
         off_y = -4.0 * (1.0 - motion.ease_out_cubic(t))
     }
     let bx = fl.bx
@@ -218,8 +218,8 @@ pub fn draw_find_bar(mut a: app.App) needs { ffi.Native } {
 
 pub fn draw_frame(mut a: app.App) needs { ffi.Native } {
     let now = app.now_ns()
-    if a.theme_anim_dur > 0u64 && now - a.theme_anim_start < a.theme_anim_dur {
-        let t = motion.ease_out_cubic((now - a.theme_anim_start).to_f32() / a.theme_anim_dur.to_f32())
+    if a.theme_anim_dur > 0u64 && app.elapsed_ns(now, a.theme_anim_start) < a.theme_anim_dur {
+        let t = motion.ease_out_cubic(app.elapsed_ns(now, a.theme_anim_start).to_f32() / a.theme_anim_dur.to_f32())
         a.pal = theme.mix_pal(a.theme_from_pal, a.theme_to_pal, t)
     } else {
         a.pal = theme.get(a.theme_idx).pal
@@ -314,7 +314,7 @@ pub fn draw_settings_popover(mut a: app.App) needs { ffi.Native } {
     let sys_anim = ffi.Native.query_anim_pref() != 0u64
     let off_y: f32 = 0.0
     if sys_anim && a.settings_enter_ns > 0u64 {
-        let t = ((app.now_ns() - a.settings_enter_ns).to_f32() / 140_000_000.0).min(1.0)
+        let t = (app.elapsed_ns(app.now_ns(), a.settings_enter_ns).to_f32() / 140_000_000.0).min(1.0)
         off_y = -4.0 * (1.0 - motion.ease_out_cubic(t))
     }
     let py = app.HEADER_H + 6.0 + off_y
@@ -409,7 +409,7 @@ pub fn draw_status_bar(mut a: app.App) needs { ffi.Native } {
     tto(a.win, pos_txt, 86.0, sy, 150.0, 11.0, pal.text_secondary, 0u32, 400u32, 0u32, 1u32)
 
     // Middle: notice
-    let age = app.now_ns() - a.notice_at_ns
+    let age = app.elapsed_ns(app.now_ns(), a.notice_at_ns)
     if !a.notice.is_empty() && age < 4_000_000_000u64 {
         let alpha: f32 = if age > 3_400_000_000u64 { (4_000_000_000u64 - age).to_f32() / 600_000_000.0 } else { 1.0 }
         let col = theme.mix_rgba(pal.bg_sidebar, pal.text_secondary, alpha)

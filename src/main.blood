@@ -98,7 +98,7 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
             action.relayout_keep_ratio(mut st)
         }
         let frame_now = app.now_ns()
-        let dt: f32 = (frame_now - st.last_frame_ns).to_f32() / 1_000_000_000.0
+        let dt: f32 = app.elapsed_ns(frame_now, st.last_frame_ns).to_f32() / 1_000_000_000.0
         if dt <= 0.0 { dt = 0.016 }
         if dt > 0.1 { dt = 0.1 }
         st.last_frame_ns = frame_now
@@ -156,18 +156,20 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
         let t_now = app.now_ns()
         if testdrv.external_tick(mut st, t_now) { dirty_frame = true }
         if testdrv.autosave_tick(mut st, t_now) { dirty_frame = true }
-        if st.editing && st.focused && st.modal == app.MODAL_NONE && (t_now - st.last_edit_ns) > 650_000_000u64 {
+        t_now = app.now_ns()
+        if st.editing && st.focused && st.modal == app.MODAL_NONE && app.elapsed_ns(t_now, st.last_edit_ns) > 650_000_000u64 {
             let ph = ((t_now / 530_000_000u64) % 2u64)
             if ph != st.blink_phase {
                 st.blink_phase = ph
                 dirty_frame = true
             }
         }
-        if st.copied_block >= 0i64 && t_now - st.copied_at_ns > 1_550_000_000u64 {
+        if st.copied_block >= 0i64 && app.elapsed_ns(t_now, st.copied_at_ns) > 1_550_000_000u64 {
             st.copied_block = -1i64
             dirty_frame = true
         }
-        if !st.notice.is_empty() && t_now - st.notice_at_ns > 3_500_000_000u64 && t_now - st.notice_at_ns < 4_100_000_000u64 {
+        let notice_age = app.elapsed_ns(t_now, st.notice_at_ns)
+        if !st.notice.is_empty() && notice_age > 3_500_000_000u64 && notice_age < 4_100_000_000u64 {
             dirty_frame = true
         }
         // Pending anchor jump after opening a linked file

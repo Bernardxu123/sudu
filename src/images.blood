@@ -84,7 +84,7 @@ pub fn draw_image_block(mut a: app.App, bi: u64, ox: f32, oy: f32, cw: f32, bloc
         let alpha: f32 = 1.0
         let sys_anim = ffi.Native.query_anim_pref() != 0u64
         if sys_anim && s.loaded_at > 0u64 {
-            let dt_ns = app.now_ns() - s.loaded_at
+            let dt_ns = app.elapsed_ns(app.now_ns(), s.loaded_at)
             alpha = std.num.clamp(dt_ns.to_f32() / 160_000_000.0, 0.0, 1.0)
         }
         // Paper-like hairline frame behind transparent images
@@ -136,7 +136,7 @@ pub fn sync_images(mut a: app.App, visible_first: u64, visible_last: u64) needs 
             }
         }
         if has_ready { continue }
-        if a.images.get_view(bi) is .Some(s_in) { if s_in.key == src && app.now_ns() - s_in.requested_at < 5_000_000_000u64 { continue } }
+        if a.images.get_view(bi) is .Some(s_in) { if s_in.key == src && app.elapsed_ns(app.now_ns(), s_in.requested_at) < 5_000_000_000u64 { continue } }
         if offline && (src.starts_with("http://") || src.starts_with("https://")) {
             if a.images.get_view(bi) is .Some(s_off) {
                 if s_off.state != 4u64 {

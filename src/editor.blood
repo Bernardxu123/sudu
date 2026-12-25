@@ -717,6 +717,7 @@ fn rebuild_meta_after_structural(mut d: doc.Doc) {
         } else { w += doc.count_words(b.plain) }
     }
     d.words = w
+    doc.rebuild_heights_fen(mut d)
     d.rev += 1u64
 }
 

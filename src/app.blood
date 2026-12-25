@@ -242,6 +242,10 @@ pub fn line_mult(a: App) -> f32 {
     t.line / (if t.id == 1u64 || t.id == 3u64 { 18.0 } else { 17.0 })
 }
 
+pub fn elapsed_ns(now: u64, since: u64) -> u64 {
+    if now > since { now - since } else { 0u64 }
+}
+
 pub fn now_ns() -> u64 needs { ffi.Native } {
     ffi.Native.now_ns()
 }

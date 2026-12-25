@@ -166,7 +166,7 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
     if y < app.HEADER_H {
         // Check double click on title bar -> maximize/restore
         let t = app.now_ns()
-        if dbl || (t - a.last_click_ns < 400_000_000u64 && f32_abs(x - a.last_click_block.to_f32()) < 6.0) {
+        if dbl || (app.elapsed_ns(t, a.last_click_ns) < 400_000_000u64 && f32_abs(x - a.last_click_block.to_f32()) < 6.0) {
             ffi.Native.toggle_maximize(a.win)
             a.last_click_ns = 0u64
         } else {
@@ -335,7 +335,7 @@ pub fn on_mouse_up(mut a: app.App) {
 fn start_read_selection(mut a: app.App, pos: editor.Pos, shift: bool) needs { ffi.Native } {
     let now = app.now_ns()
     let near = a.last_click_block == pos.block && abs_i64(a.last_click_offset.to_i64() - pos.offset.to_i64()) < 12i64
-    if now - a.last_click_ns < 420_000_000u64 && near {
+    if app.elapsed_ns(now, a.last_click_ns) < 420_000_000u64 && near {
         a.click_count = if a.click_count >= 3u64 { 1u64 } else { a.click_count + 1u64 }
     } else {
         a.click_count = 1u64
