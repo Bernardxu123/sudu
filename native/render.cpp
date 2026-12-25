@@ -1563,12 +1563,27 @@ extern "C" void sudu_rich_set_palette(uint64_t h, uint32_t def_c, uint32_t link_
 }
 
 void sudu_draw_rich_bg_range(uint64_t win, uint64_t layout, float x, float y, uint64_t s0, uint64_t s1, uint32_t rgba, float radius) {
-    if (!s0 && !s1) return;
-    SuduRectF rects[64];
-    uint32_t n = sudu_rich_range_rects(layout, s0, s1, rects, 64);
+    if (!win || !layout) return;
+    auto *rl = reinterpret_cast<RichLayout*>(layout);
+    uint32_t s16 = (s0 < rl->u8_to_u16.size()) ? rl->u8_to_u16[(size_t)s0] : (uint32_t)rl->u8_to_u16.size() - 1u;
+    uint32_t e16 = (s1 < rl->u8_to_u16.size()) ? rl->u8_to_u16[(size_t)s1] : (uint32_t)rl->u16_to_u8.size() - 1u;
+    if (s16 >= e16) return;
+    // HitTestTextRange returns rectangles relative to the layout origin (0,0): `left` is the
+    // in-line start of the range and `top`/`height` is the full line box (top = line top, i.e.
+    // baseline - ascent under the uniform line spacing set in sudu_rich_create). sudu_draw_rich
+    // draws the glyphs at the same (x, y) origin, so adding the origin here keeps the highlight
+    // exactly behind the glyphs. Query first, then allocate for the real line count (no 64 cap).
+    UINT32 count = 0;
+    rl->layout->HitTestTextRange(s16, e16 - s16, 0.0f, 0.0f, nullptr, 0, &count);
+    if (count == 0) return;
+    std::vector<DWRITE_HIT_TEST_METRICS> hms(count);
+    UINT32 got = 0;
+    if (FAILED(rl->layout->HitTestTextRange(s16, e16 - s16, 0.0f, 0.0f, hms.data(), count, &got))) return;
+    uint32_t n = got < count ? got : count;
     for (uint32_t i = 0; i < n; i++) {
-        if (rects[i].w > 0 && rects[i].h > 0) {
-            sudu_fill_round_rect(win, x + rects[i].x, y + rects[i].y, rects[i].w, rects[i].h, radius, rgba);
+        const DWRITE_HIT_TEST_METRICS &m = hms[i];
+        if (m.width > 0.0f && m.height > 0.0f) {
+            sudu_fill_round_rect(win, x + m.left, y + m.top, m.width, m.height, radius, rgba);
         }
     }
 }

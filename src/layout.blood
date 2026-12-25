@@ -49,12 +49,16 @@ pub fn allocate_columns(pref_w: [f32], header_w: [f32], viewport_w: f32, font_si
     for i in 0..cols { sum_pref += out[i] }
     if sum_pref <= budget { return out }
 
+    // Minimum readable column width: keep ~5 CJK glyphs of inner text (plus cell padding)
+    // so short Chinese columns never collapse into one-character vertical strips. Headers
+    // get a little extra room so they wrap at most once.
+    let pad_x = std.num.clamp(font_size * 0.9, 12.0, 18.0)
+    let base_floor = std.num.clamp(font_size * 4.8 + pad_x * 2.0, 96.0, 150.0)
     let min_w: Vec<f32> = []
     let sum_min: f32 = 0.0
-    let base_floor = std.num.clamp(font_size * 5.2, 72.0, 118.0)
     for c in 0..cols {
         let hw = if c < header_w.len() { header_w[c] } else { 0.0 }
-        let hdr_min = std.num.min(hw, base_floor * 1.25)
+        let hdr_min = std.num.min(hw, base_floor * 1.35)
         let floor = std.num.max(base_floor, hdr_min)
         let m = std.num.min(out[c], floor)
         min_w.push(m)
@@ -83,6 +87,9 @@ pub fn allocate_columns(pref_w: [f32], header_w: [f32], viewport_w: f32, font_si
         }
         return out
     }
+    // Even minimum widths do not fit: keep every column readable at its floor (never below
+    // min_w) and let the table grow wider than the viewport; the table then scrolls
+    // horizontally instead of squeezing glyphs into vertical stacks.
     let cap = std.num.clamp(avail * 0.44, 220.0, 340.0)
     for c in 0..cols {
         out[c] = std.num.clamp(pref_w[c], min_w[c], cap)
@@ -171,13 +178,11 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
         if ins_at < b.plain.len() { text_runs.push(doc.Run { text: b.plain[ins_at..].clone(), flags: 0, link: "" }) }
     }
 
-    let pair = runs_to_dw_spans(text_runs, plain_use)
-    let dw_spans = pair.0
-    let draw_txt = pair.1
-    if draw_txt.is_empty() {
-        draw_txt = " ".clone()
-        dw_spans = []
-    }
+    // The laid-out text is always the canonical plain text (with any IME preedit spliced in),
+    // so selection / caret / hit-test byte offsets into `plain` map 1:1 onto the DirectWrite
+    // layout. Runs only contribute styling spans; they never change the characters laid out.
+    let dw_spans = if plain_use.is_empty() { [] } else { runs_to_dw_spans(text_runs, plain_use, false) }
+    let draw_txt = if plain_use.is_empty() { " ".clone() } else { plain_use.clone() }
     let h = ffi.Native.rich_create(draw_txt, dw_spans, text_max_w, fs, lh, 0u32, font_kind, 0u64, lang.to_u32())
     ffi.Native.rich_set_palette(h, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
     bl.rich = h
@@ -199,9 +204,10 @@ fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_siz
     let rows = std.num.max(b.rows, 1u32).to_u64()
     let fs = base_size * 0.92
     let lh = std.num.max(fs * 1.62, 22.0)
-    let pad_x = std.num.clamp(fs * 0.75, 10.0, 15.0)
-    let pad_y = std.num.clamp(fs * 0.5, 7.0, 11.0)
-    let min_row_h = std.num.max(lh + pad_y * 2.0, 34.0)
+    // Airy borderless table: generous horizontal breathing room, no vertical rules.
+    let pad_x = std.num.clamp(fs * 0.9, 12.0, 18.0)
+    let pad_y = std.num.clamp(fs * 0.62, 8.0, 13.0)
+    let min_row_h = std.num.max(lh + pad_y * 2.0, 36.0)
 
     let grid_cell: Vec<u64> = []
     for _i in 0..(rows * cols) { grid_cell.push(u64.MAX) }
@@ -214,9 +220,9 @@ fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_siz
     let natural_w: Vec<f32> = []
     for ci in 0..b.cells.len() {
         let cell = b.cells[ci]
-        let pair = runs_to_dw_spans(cell.runs, cell.plain)
-        let txt = if pair.1.is_empty() { " ".clone() } else { pair.1.clone() }
-        let spans_use: Vec<ffi.TextSpan> = if pair.1.is_empty() { [] } else { pair.0 }
+        // Cell layout text is the canonical cell plain text; header cells get semi-bold (600) spans.
+        let txt = if cell.plain.is_empty() { " ".clone() } else { cell.plain.clone() }
+        let spans_use = if cell.plain.is_empty() { [] } else { runs_to_dw_spans(cell.runs, cell.plain, cell.header) }
         let lh_handle = ffi.Native.rich_create(txt, spans_use, 100000.0, fs, lh, 0u32, 0u32, 0u64, lang.to_u32())
         ffi.Native.rich_set_palette(lh_handle, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
         let cw = ffi.Native.rich_width(lh_handle) + pad_x * 2.0 + 2.0
@@ -273,9 +279,9 @@ fn materialize_table(mut bl: BlockLayout, b: doc.Block, content_w: f32, base_siz
         let cell = b.cells[ci]
         let box_w = span_w(col_widths, cell.col, cell.colspan)
         let inner_w = std.num.max(box_w - pad_x * 2.0, 16.0)
-        let pair = runs_to_dw_spans(cell.runs, cell.plain)
-        let txt = if pair.1.is_empty() { " ".clone() } else { pair.1 }
-        let lh2 = ffi.Native.rich_create(txt, pair.0, inner_w, fs, lh, 0u32, 0u32, 0u64, lang.to_u32())
+        let txt = if cell.plain.is_empty() { " ".clone() } else { cell.plain.clone() }
+        let spans_final = if cell.plain.is_empty() { [] } else { runs_to_dw_spans(cell.runs, cell.plain, cell.header) }
+        let lh2 = ffi.Native.rich_create(txt, spans_final, inner_w, fs, lh, 0u32, 0u32, 0u64, lang.to_u32())
         ffi.Native.rich_release(cell_layouts[ci])
         let ch = ffi.Native.rich_height(lh2)
         ffi.Native.rich_set_palette(lh2, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
@@ -387,14 +393,22 @@ fn runs_to_clone(r: [doc.Run]) -> Vec<doc.Run> {
     out
 }
 
-fn runs_to_dw_spans(runs: [doc.Run], plain: str) -> (Vec<ffi.TextSpan>, str) {
+// Builds styling spans over the canonical `plain` text. Runs are walked only to derive
+// span boundaries (cumulative run lengths); offsets are clipped to `plain.len()` and any
+// uncovered tail gets a default span, so spans always tile the laid-out text exactly and
+// can never disagree with the byte offsets used for selection / caret / hit testing.
+// `force_bold` ORs the bold flag (bit 0 -> DirectWrite weight 600) into every span.
+fn runs_to_dw_spans(runs: [doc.Run], plain: str, force_bold: bool) -> Vec<ffi.TextSpan> {
     let spans: Vec<ffi.TextSpan> = []
-    let joined: str = ""
+    let plain_len = plain.len()
+    let bold_bit: u32 = if force_bold { 1u32 } else { 0u32 }
+    let cursor: u64 = 0u64
     for i in 0..runs.len() {
+        if cursor >= plain_len { break }
         let r = runs[i]
-        let st = joined.len().to_u32()
-        joined.push(r.text)
-        let en = joined.len().to_u32()
+        let st = cursor
+        let en = std.num.min(st + r.text.len(), plain_len)
+        cursor = en
         if en <= st { continue }
         let f = r.flags
         let role: u32 = 0u32
@@ -406,12 +420,19 @@ fn runs_to_dw_spans(runs: [doc.Run], plain: str) -> (Vec<ffi.TextSpan>, str) {
         if (f & 128u32) != 0u32 { role = 1u32 }
         if (f & 32u32) != 0u32 { role = 1u32 }
         spans.push(ffi.TextSpan {
-            start: st, end: en,
-            flags: f & 0x3Fu32,
+            start: st.to_u32(), end: en.to_u32(),
+            flags: (f & 0x3Fu32) | bold_bit,
             align: 0u32, color: role, mono_font: 0u32,
         })
     }
-    (spans, joined)
+    if cursor < plain_len {
+        spans.push(ffi.TextSpan {
+            start: cursor.to_u32(), end: plain_len.to_u32(),
+            flags: bold_bit,
+            align: 0u32, color: 0u32, mono_font: 0u32,
+        })
+    }
+    spans
 }
 
 fn span_w(widths: [f32], col: u32, cs: u32) -> f32 {
