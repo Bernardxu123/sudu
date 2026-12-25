@@ -178,62 +178,38 @@ pub fn detect_format(path: str) -> u64 {
 
 pub fn find_in_str(hay: str, needle: str, cs: bool, max_n: u64) -> Vec<MatchHit> {
     let out: Vec<MatchHit> = []
-    if needle.is_empty() || max_n == 0 { return out }
-    let hb: [u8] = hay
-    let nb: [u8] = needle
-    let nl = nb.len()
-    if cs {
-        let pos: u64 = 0
-        while pos + nl <= hb.len() && out.len() < max_n {
-            let f = std.bytes.find(hb, pos, hb.len(), nb)
-            if f >= hb.len() { break }
-            out.push(MatchHit { block: 0u64, start: f.to_u32(), end: (f + nl).to_u32(), cell: 0u32 })
-            pos = f + nl
-        }
-        return out
-    }
+    if needle.is_empty() || max_n == 0u64 { return out }
+    // Use str.find / find_from which always return UTF-8 character-boundary indices.
     let has_non_ascii = false
-    for i in 0..nb.len() {
-        if nb[i] >= 128u8 { has_non_ascii = true; break }
+    for i in 0..needle.len() {
+        if needle.byte(i) >= 128u8 { has_non_ascii = true; break }
     }
-    if !has_non_ascii {
-        let first = nb[0]
-        let lo = if first >= 65u8 && first <= 90u8 { first + 32u8 } else { first }
-        let hi = if lo >= 97u8 && lo <= 122u8 { lo - 32u8 } else { lo }
-        let i: u64 = 0
-        while i + nl <= hb.len() && out.len() < max_n {
-            let f_lo = std.bytes.find_byte(hb, i, hb.len(), lo)
-            let f_hi = if hi != lo { std.bytes.find_byte(hb, i, hb.len(), hi) } else { hb.len() }
-            let f = std.num.min(f_lo, f_hi)
-            if f >= hb.len() || f + nl > hb.len() { break }
-            if std.bytes.eq_ignore_ascii_case(hb, f, f + nl, needle) {
-                out.push(MatchHit { block: 0u64, start: f.to_u32(), end: (f + nl).to_u32(), cell: 0u32 })
-                i = f + nl
-            } else {
-                i = f + 1u64
+    if cs || has_non_ascii {
+        let p: u64 = 0u64
+        while p < hay.len() && out.len() < max_n {
+            let f = hay.find_from(needle, p) catch { std.NotFound { .. } => hay.len() }
+            if f >= hay.len() { break }
+            let end_off = std.num.min(f + needle.len(), hay.len())
+            if hay.is_char_boundary(f) && hay.is_char_boundary(end_off) {
+                out.push(MatchHit { block: 0u64, start: f.to_u32(), end: end_off.to_u32(), cell: 0u32 })
             }
+            let step = std.num.max(end_off, hay.floor_char_boundary(p + 1u64) + 1u64)
+            p = step
         }
         return out
     }
-    let anchor = nb[0]
-    let lower_needle = needle.lower()
-    let lnb: [u8] = lower_needle
-    let lnl = lnb.len()
-    let i: u64 = 0
-    while i < hb.len() && out.len() < max_n {
-        let f = std.bytes.find_byte(hb, i, hb.len(), anchor)
-        if f >= hb.len() { break }
-        if f + lnl <= hb.len() {
-            let cand = hay[f..f + lnl]
-            if cand.lower() == lower_needle {
-                out.push(MatchHit { block: 0u64, start: f.to_u32(), end: (f + lnl).to_u32(), cell: 0u32 })
-                i = f + lnl
-                continue
-            }
+    // ASCII case-insensitive: lowercase once and find substring safely
+    let low_hay = hay.lower()
+    let low_needle = needle.lower()
+    let p2: u64 = 0u64
+    while p2 < low_hay.len() && out.len() < max_n {
+        let f = low_hay.find_from(low_needle, p2) catch { std.NotFound { .. } => low_hay.len() }
+        if f >= low_hay.len() { break }
+        let e2 = f + needle.len()
+        if e2 <= hay.len() && hay.is_char_boundary(f) && hay.is_char_boundary(e2) {
+            out.push(MatchHit { block: 0u64, start: f.to_u32(), end: e2.to_u32(), cell: 0u32 })
         }
-        let c = hb[f]
-        let step: u64 = if c < 128u8 { 1u64 } else if (c & 0xE0u8) == 0xC0u8 { 2u64 } else if (c & 0xF0u8) == 0xE0u8 { 3u64 } else { 4u64 }
-        i = f + step
+        p2 = f + std.num.max(needle.len(), 1u64)
     }
     out
 }
@@ -295,16 +271,15 @@ fn is_number_str(s: str) -> bool {
 
 
 
-pub fn load(path: str) -> Doc needs { ffi.Native, std.sys.Fs } {
+pub fn load(path: str) -> Doc needs { ffi.Native } {
     let fsz: u64 = ffi.Native.file_size_bytes(path)
     if fsz == 0u64 { return parse("", path) }
-    let cap = std.num.min(fsz + 4u64, 256u64 * 1024u64 * 1024u64)
+    let cap = std.num.min(fsz * 2u64 + 65536u64, 512u64 * 1024u64 * 1024u64)
     let buf = Vec.with_capacity<u8>(cap)
     for _i in 0..cap { buf.push(0u8) }
-    let n = ffi.Native.read_file(path, mut buf)
-    if n == 0u64 { return parse("", path) }
-    let len = std.num.min(n, cap)
-    let src = std.text.from_utf8_lossy(buf[..len])
+    let n = ffi.Native.decode_file_utf8(path, mut buf)
+    if n == 0u64 || n > cap { return parse("", path) }
+    let src = std.text.from_utf8_lossy(buf[..n]).clone()
     parse(src, path)
 }
 

@@ -2,7 +2,7 @@ namespace action
 
 fn abs_f32(v: f32) -> f32 { if v < 0.0 { -v } else { v } }
 
-pub fn body_view_h(a: app.App) -> f32 { std.num.max(80.0, a.win_h - app.HEADER_H - app.STATUS_H - (if a.editing { 34.0 } else { 0.0 })) }
+pub fn body_view_h(a: app.App) -> f32 { std.num.max(80.0, a.win_h - app.HEADER_H - app.STATUS_H - (if a.editing { 50.0 } else { 0.0 })) }
 
 pub fn body_view_top() -> f32 { app.HEADER_H }
 
@@ -238,19 +238,17 @@ pub fn save_current(mut a: app.App) -> bool needs { ffi.Native, std.sys.Fs, std.
         a.modal = app.MODAL_SAVE_ERR
         return false
     }
-    // Clear dirty flags on blocks and update source baseline for untouched-block verbatim preservation
-    for i in 0..a.doc.blocks.len() { a.doc.blocks[i].edited = false }
-    a.doc.source = text_out.clone()
     a.editor.dirty = false
     a.external_changed = false
     a.last_file_mtime = ffi.Native.get_file_mtime(a.path)
     a.last_save_ns = app.now_ns()
     a.notice = i18n.get(a.lang).notice_saved.clone()
     a.notice_at_ns = app.now_ns()
-    // If file format changed to txt/yaml, re-parse cleanly
     if a.doc.format != doc.FMT_MD {
         let newd = doc.parse(text_out.clone(), a.path)
         a.doc = newd
+        a.editor.undo.clear()
+        a.editor.redo.clear()
         a.doc_rev += 1u64
     }
     persist(mut a)
@@ -339,8 +337,9 @@ pub fn set_theme(mut a: app.App, idx_in: u64) needs { ffi.Native, std.sys.Fs, st
     a.theme_from_pal = a.pal.clone()
     a.theme_to_pal = theme.get(idx).pal
     let sys_anim = ffi.Native.query_anim_pref() != 0u64
-    a.theme_anim_dur = if sys_anim { 180_000_000u64 } else { 1u64 }
+    a.theme_anim_dur = if sys_anim { 180_000_000u64 } else { 0u64 }
     a.theme_anim_start = app.now_ns()
+    if !sys_anim { a.pal = theme.get(idx).pal }
     a.theme_idx = idx
     if !old_t.dark && theme.get(idx).dark { ffi.Native.set_dark_mode(a.win, 1u32) }
     else if old_t.dark && !theme.get(idx).dark { ffi.Native.set_dark_mode(a.win, 0u32) }

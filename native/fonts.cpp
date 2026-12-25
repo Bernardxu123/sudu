@@ -158,6 +158,7 @@ extern "C" void sudu_set_preferred_fonts(const uint8_t *body, size_t bn, const u
 }
 
 extern "C" const wchar_t* get_preferred_family_for_kind(uint32_t font_kind) {
+    if (font_kind == 2) return L"MiSans"; // Tone UI UI-font: MiSans (falls back cleanly via DWrite system fallback)
     if (font_kind == 1) return g_preferred_mono_font.empty() ? L"Consolas" : g_preferred_mono_font.c_str();
     if (font_kind == 0) return g_preferred_body_font.empty() ? L"Segoe UI" : g_preferred_body_font.c_str();
     return nullptr;

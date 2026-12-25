@@ -3,9 +3,13 @@
 #include <vector>
 #include <string>
 
-extern "C" int sudu_decode_file_utf8(const uint8_t *path, size_t path_len, uint8_t *out, size_t out_cap, uint64_t *out_len) {
-    if (!path || !out || !out_len) return 0;
-    std::wstring wp = utf8_to_wide(path, path_len);
+extern "C" uint64_t sudu_decode_file_utf8(const uint8_t *path, size_t path_len, uint8_t *out, size_t out_cap) {
+    if (!path || !out) return 0;
+    std::string p((const char*)path, path_len);
+    for (char &c : p) if (c == '/') c = '\\';
+    std::wstring wp = (p.size() >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && p[2] == '\\')
+        ? utf8_path_to_wide(p)
+        : utf8_to_wide((const uint8_t*)p.data(), p.size());
     HANDLE hf = CreateFileW(wp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hf == INVALID_HANDLE_VALUE) return 0;
     LARGE_INTEGER sz{};
@@ -16,7 +20,7 @@ extern "C" int sudu_decode_file_utf8(const uint8_t *path, size_t path_len, uint8
     DWORD rd = 0;
     BOOL ok = ReadFile(hf, raw.data(), (DWORD)raw.size(), &rd, nullptr);
     CloseHandle(hf);
-    if (!ok || rd == 0) { *out_len = 0; return 1; }
+    if (!ok || rd == 0) { return 0; }
     raw.resize(rd);
 
     const char *src = (const char*)raw.data();
@@ -58,12 +62,11 @@ extern "C" int sudu_decode_file_utf8(const uint8_t *path, size_t path_len, uint8
         }
         if (cnt > 0) {
             w.resize((size_t)cnt, L'\0');
-            MultiByteToWideChar((UINT)codepage, (codepage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0), src, (int)len, w.data(), cnt);
+            MultiByteToWideChar((UINT)codepage, (codepage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0), src, (int)len, &w[0], cnt);
         }
     }
     std::string utf8 = wide_to_utf8(w.c_str(), (int)w.size());
-    *out_len = utf8.size();
     if (utf8.size() > out_cap) return 0;
     if (!utf8.empty()) memcpy(out, utf8.data(), utf8.size());
-    return 1;
+    return (uint64_t)utf8.size();
 }

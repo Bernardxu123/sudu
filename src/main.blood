@@ -109,7 +109,7 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
         if loop_iter > 1u64 {
             let first_ev = ffi.Event { kind: 0u32, button: 0u32, mods: 0u32, a: 0u32, x: 0i32, y: 0i32, wheel: 0i32, extra: 0i32 }
             let sys_anim = ffi.Native.query_anim_pref() != 0u64
-            let animating = st.scroll_spring.moving() || st.mode_pill_spring.moving() || (st.theme_anim_dur > 0u64 && app.now_ns() - st.theme_anim_start < st.theme_anim_dur)
+            let animating = st.scroll_spring.moving() || st.mode_pill_spring.moving() || st.theme_anim_dur > 0u64
             let wait_ms: u32 = 45u32
             if animating && sys_anim { wait_ms = 8u32 }
             if st.dragging_sel { wait_ms = 16u32 }
@@ -147,9 +147,9 @@ fn main_body() -> u8 needs { ffi.Native, std.sys.Fs, std.sys.Env, std.sys.Stdio 
                 st.mode_pill_spring.step(dt)
                 dirty_frame = true
             }
-            if st.theme_anim_dur > 0u64 && app.now_ns() - st.theme_anim_start < st.theme_anim_dur {
-                dirty_frame = true
-            }
+        }
+        if st.theme_anim_dur > 0u64 {
+            dirty_frame = true
         }
 
         // Timers: external file check (1s), autosave (1.5s idle), blink, notice fade

@@ -136,7 +136,7 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
             // Copy button rect relative to (ox, sy): x in [cw - 76, cw - 8], y in [8, 32] -> 68 x 24.
             // The hit-test rect in mouse.blood must use exactly (cw - 76.0, 8.0, 68.0, 24.0).
             let bx = ox + cw - 76.0
-            let by = sy + 8.0
+            let by = sy + 6.0
             let hovered_btn = a.mouse_x >= bx && a.mouse_x <= bx + 68.0 && a.mouse_y >= by && a.mouse_y <= by + 24.0
             rrb(a.win, bx, by, 68.0, 24.0, 6.0, if hovered_btn { pal.bg_hover } else { pal.bg_surface })
             ffi.Native.stroke_round_rect(a.win, bx, by, 68.0, 24.0, 6.0, pal.border_strong, 1.0)
@@ -149,7 +149,7 @@ fn draw_one_block(mut a: app.App, bi: u64, ox: f32, sy: f32, cw: f32, bl: view l
             }
         } else if !b.lang.is_empty() {
             // At rest the same top-right slot shows a calm 11px monospace language tag instead.
-            txtb(a.win, b.lang, ox + cw - 168.0, sy + 7.0, 160.0, 11.0, pal.text_muted, 1u32, 400u32, 2u32, 1u32)
+            txtb(a.win, b.lang, ox + cw - 168.0, sy + 6.0, 160.0, 11.0, pal.text_muted, 1u32, 400u32, 2u32, 1u32)
         }
     }
 }
@@ -331,5 +331,5 @@ fn rrb(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) needs { ffi.N
 }
 
 fn txtb(win: u64, s: str, x: f32, y: f32, w: f32, size: f32, col: u32, fk: u32, weight: u32, align: u32, vc: u32) needs { ffi.Native } {
-    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, fk, weight, align, vc) }
+    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, (if fk == 1u32 { 1u32 } else { 2u32 }), weight, align, vc) }
 }

@@ -181,12 +181,13 @@ fn draw_line_numbers(mut a: app.App, first_bi: u64, last_bi: u64, side_x: f32, l
             let top_ln = b.line_start
             if b.kind == doc.KIND_CODE {
                 let lines_txt = b.plain.split("\n")
-                let lh_code = app.body_size(a) * 0.94 * 1.5
-                let pad_top = 14.0
+                let fs_code = app.body_size(a)
+                let lh_code = std.num.max(fs_code * app.line_mult(a), fs_code * 1.35)
+                let pad_top: f32 = 34.0
                 for li in 0..std.num.min(lines_txt.len(), 500u64) {
                     let sy = by + pad_top + li.to_f32() * lh_code + 2.0
                     if sy >= body_top && sy < body_top + body_h - 14.0 {
-                        let ln_num = top_ln + li
+                        let ln_num = top_ln + b.code_fence_lines.to_u64() + li
                         if !drawn_lines.contains(ln_num) {
                             drawn_lines.insert(ln_num, true)
                             txt(a.win, "${ln_num}", side_x + 2.0, sy, ln_w - 16.0, fs, pal.text_muted, 1u32, 400u32, 2u32, 0u32)
@@ -276,5 +277,5 @@ fn sr(win: u64, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32, t: f32) needs 
 }
 
 fn txt(win: u64, s: str, x: f32, y: f32, w: f32, size: f32, col: u32, fk: u32, weight: u32, align: u32, vc: u32) needs { ffi.Native } {
-    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, fk, weight, align, vc) }
+    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, (if fk == 1u32 { 1u32 } else { 2u32 }), weight, align, vc) }
 }

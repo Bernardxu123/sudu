@@ -14,7 +14,7 @@ import glob, re, os
 root = os.path.dirname(os.path.abspath(__file__))
 for p in glob.glob(os.path.join(root, "src", "*.blood")):
     t = open(p, encoding="utf-8").read()
-    t = re.sub(r"(?<![.\w])(?:let mut|var)\b", "let", t)
+    t = re.sub(r"(?m)^([ \t]*)(?:let mut|var)\b", r"\1let", t)
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(t)

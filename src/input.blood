@@ -181,21 +181,21 @@ fn handle_tab(mut a: app.App, shift: bool) needs { ffi.Native } {
 
 pub fn header_btn_at(a: app.App, x: f32, y: f32) -> u64 {
     if y < 4.0 || y >= app.HEADER_H - 2.0 { return BTN_NONE }
-    if hit_rect(x, y, 10.0, 7.0, 30.0, 28.0) { return BTN_SIDEBAR }
+    if hit_rect(x, y, 10.0, 6.0, 30.0, 28.0) { return BTN_SIDEBAR }
     if a.editing || a.editor.dirty {
-        if hit_rect(x, y, 46.0, 7.0, 30.0, 28.0) { return BTN_SAVE }
+        if hit_rect(x, y, 46.0, 6.0, 30.0, 28.0) { return BTN_SAVE }
     }
     let xr = a.win_w - 40.0
-    if hit_rect(x, y, xr, 7.0, 32.0, 28.0) { return BTN_CLOSE }
-    if hit_rect(x, y, xr - 38.0, 7.0, 32.0, 28.0) { return BTN_MAX }
-    if hit_rect(x, y, xr - 76.0, 7.0, 32.0, 28.0) { return BTN_MIN }
-    if hit_rect(x, y, xr - 122.0, 7.0, 32.0, 28.0) { return BTN_ABOUT }
-    if hit_rect(x, y, xr - 158.0, 7.0, 32.0, 28.0) { return BTN_SETTINGS }
-    if hit_rect(x, y, xr - 194.0, 7.0, 32.0, 28.0) { return BTN_FIND }
-    if hit_rect(x, y, xr - 230.0, 7.0, 32.0, 28.0) { return BTN_LANG }
-    let px = xr - 244.0 - 148.0
-    if hit_rect(x, y, px, 7.0, 74.0, 28.0) { return BTN_MODE_READ }
-    if hit_rect(x, y, px + 74.0, 7.0, 74.0, 28.0) { return BTN_MODE_EDIT }
+    if hit_rect(x, y, xr, 6.0, 32.0, 28.0) { return BTN_CLOSE }
+    if hit_rect(x, y, xr - 38.0, 6.0, 32.0, 28.0) { return BTN_MAX }
+    if hit_rect(x, y, xr - 76.0, 6.0, 32.0, 28.0) { return BTN_MIN }
+    if hit_rect(x, y, xr - 122.0, 6.0, 32.0, 28.0) { return BTN_ABOUT }
+    if hit_rect(x, y, xr - 158.0, 6.0, 32.0, 28.0) { return BTN_SETTINGS }
+    if hit_rect(x, y, xr - 194.0, 6.0, 32.0, 28.0) { return BTN_FIND }
+    if hit_rect(x, y, xr - 230.0, 6.0, 32.0, 28.0) { return BTN_LANG }
+    let px = a.win_w - 436.0
+    if hit_rect(x, y, px, 6.0, 76.0, 28.0) { return BTN_MODE_READ }
+    if hit_rect(x, y, px + 76.0, 6.0, 76.0, 28.0) { return BTN_MODE_EDIT }
     BTN_NONE
 }
 
@@ -401,7 +401,7 @@ pub fn process_key(mut a: app.App, vk: u32, mods: u32, ch: u32) needs { ffi.Nati
                 a.editor.caret = editor.Pos { block: last_b, cell: 0u32, offset: a.doc.blocks[last_b].plain.len().to_u32() }
                 return
             }
-            if vk == 0x5Au32 { apply_inplace_fast(mut a, 1u64, ""); a.last_edit_ns = app.now_ns(); return }
+            if !shift && vk == 0x5Au32 { apply_inplace_fast(mut a, 1u64, ""); a.last_edit_ns = app.now_ns(); return }
             if vk == 0x59u32 || (shift && vk == 0x5Au32) { apply_inplace_fast(mut a, 2u64, ""); a.last_edit_ns = app.now_ns(); return }
             if shift {
                 if vk == 0x42u32 { apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 1u32)); return }
@@ -589,8 +589,7 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
     }
     let lx = x - px
     let ly = y - py
-
-    // Theme swatches: y = py+42 h=34, x = px + 18 + i*53 w=45
+    // Theme swatches: (18 + i*53, 42, 45, 34)
     if ly >= 38.0 && ly <= 80.0 {
         for i in 0..5u64 {
             let sx = 16.0 + i.to_f32() * 53.0
@@ -601,15 +600,15 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         }
         return
     }
-    // Font size row: buttons y = py+96 h=32, minus x = px+panel_w-104 w=34, plus x = px+panel_w-62 w=34
+    // Font size steppers: minus (196,96,34,32), plus (238,96,34,32)
     if ly >= 90.0 && ly <= 130.0 {
-        if lx >= panel_w - 106.0 && lx <= panel_w - 68.0 {
+        if lx >= 193.0 && lx <= 232.0 {
             a.font_scale = std.num.clamp(a.font_scale - 0.05, 0.8, 1.6)
             action.relayout_keep_ratio(mut a)
             action.persist(mut a)
             return
         }
-        if lx >= panel_w - 64.0 && lx <= panel_w - 26.0 {
+        if lx >= 235.0 && lx <= 274.0 {
             a.font_scale = std.num.clamp(a.font_scale + 0.05, 0.8, 1.6)
             action.relayout_keep_ratio(mut a)
             action.persist(mut a)
@@ -617,11 +616,11 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         }
         return
     }
-    // Width segments: y = py+138 h=32, w=50 at x = px + panel_w - 172 + i*53
+    // Width segments: (128 + i*53, 138, 50, 32)
     if ly >= 132.0 && ly <= 172.0 {
         for i in 0..3u64 {
-            let wx = panel_w - 174.0 + i.to_f32() * 53.0
-            if lx >= wx && lx <= wx + 51.0 {
+            let wx = 125.0 + i.to_f32() * 53.0
+            if lx >= wx && lx <= wx + 55.0 {
                 a.width_mode = i
                 action.relayout_keep_ratio(mut a)
                 action.persist(mut a)
@@ -630,7 +629,7 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         }
         return
     }
-    if ly >= 178.0 && ly <= 214.0 {
+    if ly >= 179.0 && ly <= 214.0 {
         a.show_line_numbers = !a.show_line_numbers
         a.session.show_line_numbers = a.show_line_numbers
         action.relayout_keep_ratio(mut a)
@@ -651,7 +650,7 @@ pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sy
         action.toggle_lang(mut a)
         return
     }
-    if ly >= 340.0 && ly <= 374.0 {
+    if ly >= 340.0 && ly <= 373.0 {
         let _cc = ffi.Native.clear_img_cache()
         a.notice = i18n.get(a.lang).status_clear_cache_done.clone()
         a.notice_at_ns = app.now_ns()

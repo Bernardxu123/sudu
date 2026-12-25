@@ -199,11 +199,8 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
 
     // Edit toolbar (if editing and y in toolbar band)
     if a.editing {
-        let in_t = a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE
-        let bw: f32 = if in_t { 720.0 } else { 290.0 }
-        let bx = (a.win_w - bw) * 0.5
-        let tb_top = a.win_h - app.STATUS_H - 48.0
-        if x >= bx - 6.0 && x <= bx + bw + 6.0 && y >= tb_top && y < tb_top + 48.0 {
+        let tb = uiclick.edit_toolbar_rect(a)
+        if x >= tb.0 - 4.0 && x <= tb.0 + tb.2 + 4.0 && y >= tb.1 - 2.0 && y <= tb.1 + tb.3 + 2.0 {
             uiclick.edit_toolbar_click(mut a, x, y)
             return
         }

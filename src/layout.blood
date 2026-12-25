@@ -187,11 +187,12 @@ pub fn ensure_block(mut c: Cache, mut d: doc.Doc, bi: u64, content_w: f32, base_
     ffi.Native.rich_set_palette(h, pal_t.text_primary, pal_t.accent, pal_t.code_fg, pal_t.text_muted, pal_t.str_color, pal_t.num_color)
     bl.rich = h
     let text_h = ffi.Native.rich_height(h)
-    let pad_v: f32 = 4.0
-    if b.kind == doc.KIND_CODE { pad_v = 14.0 }
-    if b.kind == doc.KIND_H { pad_v = 8.0 }
-    bl.height = std.num.max(text_h + pad_v * 2.0, 26.0)
-    bl.text_y = pad_v
+    let pad_top: f32 = 4.0
+    let pad_bot: f32 = 4.0
+    if b.kind == doc.KIND_CODE { pad_top = 34.0; pad_bot = 14.0 }
+    if b.kind == doc.KIND_H { pad_top = 8.0; pad_bot = 8.0 }
+    bl.height = std.num.max(text_h + pad_top + pad_bot, 26.0)
+    bl.text_y = pad_top
 
     doc.set_block_height(mut d, bi, bl.height)
     let _ins = c.entries.insert(bid, move bl)

@@ -445,5 +445,5 @@ fn toggle_row(win: u64, x: f32, y: f32, w: f32, label: str, on: bool, pal: theme
 }
 
 fn tto(win: u64, s: str, x: f32, y: f32, w: f32, size: f32, col: u32, fk: u32, weight: u32, align: u32, vc: u32) needs { ffi.Native } {
-    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, fk, weight, align, vc) }
+    if !s.is_empty() { let _ht = ffi.Native.draw_text(win, s, x, y, w, size, col, (if fk == 1u32 { 1u32 } else { 2u32 }), weight, align, vc) }
 }
