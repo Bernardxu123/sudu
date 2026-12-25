@@ -47,29 +47,41 @@ pub fn do_replace_current(mut a: app.App) needs { ffi.Native, std.sys.Env, std.s
     }
 }
 
-pub fn edit_toolbar_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native } {
+// Single source of truth for the floating edit toolbar: returns (bx, ty, bar_w, bar_h).
+// Normal mode bar_w = 292, table mode bar_w = 740; both share the same 7 left icon slots.
+pub fn edit_toolbar_rect(a: app.App) -> (f32, f32, f32, f32) {
     let ty = a.win_h - app.STATUS_H - 46.0
-    if y < ty - 2.0 || y > ty + 40.0 { return }
     let in_table = a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE
-    let bar_w: f32 = if in_table { 720.0 } else { 290.0 }
+    let bar_w: f32 = if in_table { 740.0 } else { 292.0 }
     let bx = (a.win_w - bar_w) * 0.5
-    if x < bx - 4.0 || x > bx + bar_w + 4.0 { return }
+    (bx, ty, bar_w, 38.0)
+}
 
-    // Group 1: B/I/code/strike slots [bx+8 + i*33 .. +30]
+pub fn edit_toolbar_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native } {
+    if !a.editing { return }
+    let g = edit_toolbar_rect(a)
+    let bx = g.0
+    let ty = g.1
+    let bar_w = g.2
+    let bar_h = g.3
+    if y < ty || y > ty + bar_h { return }
+    if x < bx || x > bx + bar_w { return }
+    let in_table = a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE
+
+    // Group 1: B / I / code / strike — slots bx+8 + i*33, width 30 (same rects in both modes)
+    let style_flags = [1u32, 2u32, 4u32, 8u32]
     for i in 0..4u64 {
         let sx = bx + 8.0 + i.to_f32() * 33.0
-        if x >= sx - 1.0 && x <= sx + 31.0 {
-            let flags = [1u32, 2u32, 4u32, 8u32]
-            input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, flags[i]))
+        if hit_box(x, y, sx, ty, 30.0, bar_h) {
+            input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, style_flags[i]))
             a.last_edit_ns = app.now_ns()
             return
         }
     }
-    // Group 2: undo / redo / insert table at bx+152 + i*38
-    let g2_ops = [100u64, 101u64, 8u64]
+    // Group 2: undo / redo / insert table — slots bx+152 + i*38, width 32 (same rects in both modes)
     for i in 0..3u64 {
         let sx = bx + 152.0 + i.to_f32() * 38.0
-        if x >= sx - 1.0 && x <= sx + 33.0 {
+        if hit_box(x, y, sx, ty, 32.0, bar_h) {
             if i == 0u64 { input.apply_edit_pair(mut a, editor.undo(a.editor, a.doc)) }
             else if i == 1u64 { input.apply_edit_pair(mut a, editor.redo(a.editor, a.doc)) }
             else { input.apply_edit_pair(mut a, editor.insert_table_block(a.editor, a.doc)) }
@@ -77,43 +89,107 @@ pub fn edit_toolbar_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native } {
             return
         }
     }
-    if in_table {
-        // 4 text buttons (+行/-行/+列/-列): ops 1, 3, 4, 5 starting bx+354 step 50
-        let t_ops = [1u64, 3u64, 4u64, 5u64]
-        for li in 0..4u64 {
-            let sx = bx + 354.0 + li.to_f32() * 50.0
-            if x >= sx && x <= sx + 50.0 {
-                input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, t_ops[li]))
-                a.last_edit_ns = app.now_ns()
-                return
-            }
+    // Non-table mode: nothing past the second group (clicks on pill padding are swallowed)
+    if !in_table { return }
+
+    // Table buttons: +Row / -Row / +Col / -Col (ops 1, 3, 4, 5) — x = bx+288 + i*50, y = ty+4, 48x30
+    let t_ops = [1u64, 3u64, 4u64, 5u64]
+    for li in 0..4u64 {
+        let sx = bx + 288.0 + li.to_f32() * 50.0
+        if hit_box(x, y, sx, ty + 4.0, 48.0, 30.0) {
+            input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, t_ops[li]))
+            a.last_edit_ns = app.now_ns()
+            return
         }
-        // Align L/C/R icons (ops 7, 8, 9) starting bx+556 step 40
-        for ai in 0..3u64 {
-            let sx = bx + 556.0 + ai.to_f32() * 40.0
-            if x >= sx && x <= sx + 38.0 {
-                input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, 7u64 + ai))
-                a.last_edit_ns = app.now_ns()
-                return
-            }
+    }
+    // Insert row above (op 2 in editor.table_op): x = bx+488, y = ty+4, 48x30
+    if hit_box(x, y, bx + 488.0, ty + 4.0, 48.0, 30.0) {
+        input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, 2u64))
+        a.last_edit_ns = app.now_ns()
+        return
+    }
+    // Align left / center / right (ops 7, 8, 9): x = bx+544 + i*40, y = ty+4, 34x30
+    for ai in 0..3u64 {
+        let sx = bx + 544.0 + ai.to_f32() * 40.0
+        if hit_box(x, y, sx, ty + 4.0, 34.0, 30.0) {
+            input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, 7u64 + ai))
+            a.last_edit_ns = app.now_ns()
+            return
         }
     }
 }
 
-pub fn find_bar_rects(a: app.App) -> (f32, f32, f32, f32) {
+// Single source of truth for the find/replace floating bar geometry (absolute window coordinates).
+// Both viewo.draw_find_bar and uiclick.find_click read these exact values, so drawing and hit-testing can never drift.
+pub struct FindLayout {
+    pub bx: f32,
+    pub by: f32,
+    pub w: f32,
+    pub h: f32,
+    pub find_in_w: f32,
+    pub rep_in_w: f32,
+    pub input_x: f32,
+    pub input_y: f32,
+    pub aax: f32,
+    pub badge_x: f32,
+    pub badge_w: f32,
+    pub prev_x: f32,
+    pub next_x: f32,
+    pub close_x: f32,
+    pub btn_y: f32,
+    pub btn_sz: f32,
+    pub rep_y: f32,
+    pub rep_btn_y: f32,
+    pub rep_cur_x: f32,
+    pub rep_all_x: f32,
+    pub rep_w: f32,
+    pub rep_h: f32,
+}
+
+pub fn find_layout(a: app.App) -> FindLayout {
     let w: f32 = if a.replace_open { 404.0 } else { 366.0 }
-    (a.win_w - w - 18.0, app.HEADER_H + 8.0, w, if a.replace_open { 84.0 } else { 46.0 })
+    let h: f32 = if a.replace_open { 84.0 } else { 46.0 }
+    let bx = a.win_w - w - 18.0
+    let by = app.HEADER_H + 8.0
+    FindLayout {
+        bx: bx,
+        by: by,
+        w: w,
+        h: h,
+        find_in_w: w - 210.0,
+        rep_in_w: w - 178.0,
+        input_x: bx + 8.0,
+        input_y: by + 7.0,
+        aax: bx + w - 196.0,
+        badge_x: bx + w - 162.0,
+        badge_w: 52.0,
+        prev_x: bx + w - 104.0,
+        next_x: bx + w - 70.0,
+        close_x: bx + w - 36.0,
+        btn_y: by + 9.0,
+        btn_sz: 28.0,
+        rep_y: by + 45.0,
+        rep_btn_y: by + 46.0,
+        rep_cur_x: bx + w - 162.0,
+        rep_all_x: bx + w - 81.0,
+        rep_w: 73.0,
+        rep_h: 30.0,
+    }
+}
+
+pub fn find_bar_rects(a: app.App) -> (f32, f32, f32, f32) {
+    let fl = find_layout(a)
+    (fl.bx, fl.by, fl.w, fl.h)
 }
 
 pub fn find_click(mut a: app.App, x: f32, y: f32) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
-    let r = find_bar_rects(a)
-    if !hit_box(x, y, r.0, r.1, r.2, r.3) { return false }
-    let lx = x - r.0
-    let ly = y - r.1
-    if hit_box(lx, ly, r.2 - 38.0, 6.0, 30.0, 30.0) { action.close_find(mut a); return true }
-    if hit_box(lx, ly, r.2 - 82.0, 6.0, 32.0, 30.0) { action.find_step(mut a, true); return true }
-    if hit_box(lx, ly, r.2 - 118.0, 6.0, 32.0, 30.0) { action.find_step(mut a, false); return true }
-    if hit_box(lx, ly, r.2 - 206.0, 6.0, 28.0, 30.0) {
+    let fl = find_layout(a)
+    if !hit_box(x, y, fl.bx, fl.by, fl.w, fl.h) { return false }
+    // Row 1 icon buttons — identical rects to viewo.draw_find_bar: close, next, prev, Aa (match case)
+    if hit_box(x, y, fl.close_x, fl.btn_y, fl.btn_sz, fl.btn_sz) { action.close_find(mut a); return true }
+    if hit_box(x, y, fl.next_x, fl.btn_y, fl.btn_sz, fl.btn_sz) { action.find_step(mut a, true); return true }
+    if hit_box(x, y, fl.prev_x, fl.btn_y, fl.btn_sz, fl.btn_sz) { action.find_step(mut a, false); return true }
+    if hit_box(x, y, fl.aax, fl.btn_y, fl.btn_sz, fl.btn_sz) {
         a.match_case = !a.match_case
         action.recompute_matches(mut a)
         if a.matches.len() > 0u64 {
@@ -122,16 +198,14 @@ pub fn find_click(mut a: app.App, x: f32, y: f32) -> bool needs { ffi.Native, st
         }
         return true
     }
-    if ly < 42.0 {
-        a.find_focus = 0u64
-        return true
-    }
     if a.replace_open {
-        if hit_box(lx, ly, r.2 - 90.0, 44.0, 82.0, 34.0) { do_replace_all(mut a); return true }
-        if hit_box(lx, ly, r.2 - 178.0, 44.0, 84.0, 34.0) { do_replace_current(mut a); return true }
-        a.find_focus = 1u64
-        return true
+        if hit_box(x, y, fl.rep_all_x, fl.rep_btn_y, fl.rep_w, fl.rep_h) { do_replace_all(mut a); return true }
+        if hit_box(x, y, fl.rep_cur_x, fl.rep_btn_y, fl.rep_w, fl.rep_h) { do_replace_current(mut a); return true }
+        if hit_box(x, y, fl.input_x, fl.rep_y, fl.rep_in_w, 32.0) { a.find_focus = 1u64; return true }
     }
+    if hit_box(x, y, fl.input_x, fl.input_y, fl.find_in_w, 32.0) { a.find_focus = 0u64; return true }
+    if a.replace_open && y >= fl.rep_y - 2.0 { a.find_focus = 1u64; return true }
+    if y < fl.by + 42.0 { a.find_focus = 0u64; return true }
     true
 }
 
@@ -142,7 +216,8 @@ fn hit_box(x: f32, y: f32, rx: f32, ry: f32, rw: f32, rh: f32) -> bool {
 pub fn quick_click(mut a: app.App, x: f32, y: f32) -> bool needs { ffi.Native, std.sys.Fs, std.sys.Env } {
     let r = quick_overlay_rect(a)
     if !hit_box(x, y, r.0, r.1, r.2, r.3) { return false }
-    let ly = y - r.1 - 52.0
+    // Rows start 54px below the overlay top (matches viewo.draw_quick_overlay), 34px pitch
+    let ly = y - r.1 - 54.0
     if ly >= 0.0 {
         let idx = (ly / 34.0).to_u64()
         if idx < a.quick_items.len() {

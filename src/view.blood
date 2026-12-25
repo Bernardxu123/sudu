@@ -111,54 +111,56 @@ pub fn draw_header(mut a: app.App) needs { ffi.Native } {
     ffi.Native.fill_rect(a.win, 0.0, app.HEADER_H - 1.0, a.win_w, 1.0, pal.border_subtle)
 
     let s = i18n.get(a.lang)
-    icon_btn(mut a, input.BTN_SIDEBAR, 0u32, 10.0, 7.0, 30.0, 28.0, pal.text_secondary, pal.text_primary, a.sidebar_open, false)
+    // Every header control shares y = 6.0, h = 28.0 (visual center y = 20.0)
+    icon_btn(mut a, input.BTN_SIDEBAR, 0u32, 10.0, 6.0, 30.0, 28.0, pal.text_secondary, pal.text_primary, a.sidebar_open, false)
     let left_x: f32 = 50.0
     if a.editing || a.editor.dirty {
-        icon_btn(mut a, input.BTN_SAVE, 7u32, 46.0, 7.0, 30.0, 28.0, pal.text_secondary, pal.accent, false, false)
+        icon_btn(mut a, input.BTN_SAVE, 7u32, 46.0, 6.0, 30.0, 28.0, pal.text_secondary, pal.accent, false, false)
         left_x = 86.0
     }
     let fname = if a.path.is_empty() { s.app_name.clone() } else { doc.path_file_name(a.path) }
     let fname_max_w = std.num.max(a.win_w - left_x - 560.0, 100.0)
-    txt(a.win, fname, left_x, 7.0, fname_max_w, 13.0, pal.text_secondary, 0u32, 500u32, 0u32, 1u32)
+    txt(a.win, fname, left_x, 6.0, fname_max_w, 13.0, pal.text_secondary, 0u32, 500u32, 0u32, 1u32)
     if a.editor.dirty {
         let fw = layout.measure_text_w(a.win, fname, 13.0, 0u32, 500u32)
-        ffi.Native.draw_circle(a.win, left_x + std.num.min(fw, fname_max_w) + 10.0, 21.0, 3.0, pal.accent)
+        ffi.Native.draw_circle(a.win, left_x + std.num.min(fw, fname_max_w) + 10.0, 20.0, 3.0, pal.accent)
     }
 
-    // Explicit slots from right edge: w=32, step=38
+    // Explicit slots from right edge: w=32, step=38, y=6, h=28
     let xr = a.win_w - 40.0     // close
     let xm = xr - 38.0          // maximize
     let xn = xr - 76.0          // minimize
-    icon_btn(mut a, input.BTN_CLOSE, 18u32, xr, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, true)
-    icon_btn(mut a, input.BTN_MAX, if a.maximized { 31u32 } else { 30u32 }, xm, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
-    icon_btn(mut a, input.BTN_MIN, 29u32, xn, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
+    icon_btn(mut a, input.BTN_CLOSE, 18u32, xr, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, true)
+    icon_btn(mut a, input.BTN_MAX, if a.maximized { 31u32 } else { 30u32 }, xm, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
+    icon_btn(mut a, input.BTN_MIN, 29u32, xn, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
 
-    ffi.Native.fill_rect(a.win, xn - 11.0, 13.0, 1.0, 16.0, pal.border_subtle)
+    ffi.Native.fill_rect(a.win, xn - 11.0, 12.0, 1.0, 16.0, pal.border_subtle)
     let xi = xn - 46.0          // info (about)
     let xs = xi - 36.0          // settings
     let xf = xs - 36.0          // find
     let xl = xf - 36.0          // lang
-    icon_btn(mut a, input.BTN_ABOUT, 35u32, xi, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.about_open, false)
-    icon_btn(mut a, input.BTN_SETTINGS, 6u32, xs, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.settings_open, false)
-    icon_btn(mut a, input.BTN_FIND, 4u32, xf, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.find_open, false)
-    icon_btn(mut a, input.BTN_LANG, 32u32, xl, 7.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
+    icon_btn(mut a, input.BTN_ABOUT, 35u32, xi, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.about_open, false)
+    icon_btn(mut a, input.BTN_SETTINGS, 6u32, xs, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.settings_open, false)
+    icon_btn(mut a, input.BTN_FIND, 4u32, xf, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, a.find_open, false)
+    icon_btn(mut a, input.BTN_LANG, 32u32, xl, 6.0, 32.0, 28.0, pal.text_secondary, pal.text_primary, false, false)
 
-    // Mode pill: fixed label positions; spring only slides the pill highlight background
-    let pill_w: f32 = 148.0
+    // Mode pill: 152x28 capsule; icons and labels are pinned to their own fixed segments.
+    // The spring only slides the highlight background, so icons/text can never overlap at any x.
+    let pill_w: f32 = 152.0
+    let seg_w: f32 = 76.0
     let px = xl - 14.0 - pill_w
-    rr(a.win, px, 7.0, pill_w, 28.0, 14.0, pal.bg_code)
-    let seg_w = pill_w * 0.5
+    rr(a.win, px, 6.0, pill_w, 28.0, 14.0, pal.bg_code)
     let target_seg: f32 = if a.editing { 1.0 } else { 0.0 }
     a.mode_pill_spring.retarget(target_seg)
     let seg_x = px + a.mode_pill_spring.x * seg_w
-    rr(a.win, seg_x + 3.0, 10.0, seg_w - 6.0, 22.0, 11.0, pal.bg_surface)
+    rr(a.win, seg_x + 3.0, 9.0, seg_w - 6.0, 22.0, 11.0, pal.bg_surface)
     let read_on = !a.editing
-    // Left segment (reading): icon at px+10, text at px+29
-    icon(a.win, 2u32, px + 11.0, 13.5, 15.0, if read_on { pal.accent } else { pal.text_secondary })
-    txt(a.win, s.read_mode, px + 29.0, 7.0, 44.0, 12.0, if read_on { pal.text_primary } else { pal.text_secondary }, 0u32, if read_on { 600u32 } else { 400u32 }, 0u32, 1u32)
-    // Right segment (editing): icon at px+seg_w+11, text at px+seg_w+29
-    icon(a.win, 3u32, px + seg_w + 10.0, 13.5, 15.0, if a.editing { pal.accent } else { pal.text_secondary })
-    txt(a.win, s.edit_mode, px + seg_w + 28.0, 7.0, 44.0, 12.0, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, if a.editing { 600u32 } else { 400u32 }, 0u32, 1u32)
+    // Left segment (Read): fixed icon at px+12, label at px+32 (width 38, left aligned)
+    icon(a.win, 2u32, px + 12.0, 12.5, 15.0, if read_on { pal.accent } else { pal.text_secondary })
+    txt(a.win, s.read_mode, px + 32.0, 6.0, 38.0, 12.0, if read_on { pal.text_primary } else { pal.text_secondary }, 0u32, if read_on { 600u32 } else { 400u32 }, 0u32, 1u32)
+    // Right segment (Edit): fixed icon at px+88, label at px+108 (width 38, left aligned)
+    icon(a.win, 3u32, px + 88.0, 12.5, 15.0, if a.editing { pal.accent } else { pal.text_secondary })
+    txt(a.win, s.edit_mode, px + 108.0, 6.0, 38.0, 12.0, if a.editing { pal.text_primary } else { pal.text_secondary }, 0u32, if a.editing { 600u32 } else { 400u32 }, 0u32, 1u32)
 }
 
 

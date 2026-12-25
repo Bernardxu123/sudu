@@ -2,6 +2,7 @@ namespace i18n
 
 pub struct Strings {
     pub app_name: str,
+    pub about_title: str,
     pub read_mode: str,
     pub edit_mode: str,
     pub outline: str,
@@ -65,6 +66,9 @@ pub struct Strings {
     pub btn_load_disk: str,
     pub dlg_err_title: str,
     pub btn_ok: str,
+    pub btn_got_it: str,
+    pub about_close_hint: str,
+    pub lang_switch: str,
     pub about_text_1: str,
     pub about_text_2: str,
     pub about_text_3: str,
@@ -86,6 +90,7 @@ pub fn get(lang: u64) -> Strings {
     if lang == 0u64 {
         Strings {
             app_name: "素读",
+            about_title: "素读 · Sudu",
             read_mode: "阅读", edit_mode: "编辑",
             outline: "大纲", no_headings: "本文没有标题",
             search_ph: "搜索文档", replace_ph: "替换为…",
@@ -117,6 +122,9 @@ pub fn get(lang: u64) -> Strings {
             dlg_external_body: "磁盘上的文件已被其他程序更改，当前文档有未保存修改。",
             btn_keep_mine: "保留我的修改", btn_load_disk: "加载磁盘版本",
             dlg_err_title: "无法写入文件", btn_ok: "确定",
+            btn_got_it: "知道了",
+            about_close_hint: "Esc 或点击空白处关闭",
+            lang_switch: "界面语言：中文 → English",
             about_text_1: "Ctrl+O 打开文件 · Ctrl+Shift+O 打开文件夹 · Ctrl+P 快速打开",
             about_text_2: "Ctrl+E 阅读/编辑切换 · Ctrl+S 保存 · Ctrl+R 重新加载",
             about_text_3: "Ctrl+F 查找 · Ctrl+H 替换 · Enter / F3 下一项",
@@ -134,6 +142,7 @@ pub fn get(lang: u64) -> Strings {
     } else {
         Strings {
             app_name: "Sudu",
+            about_title: "Sudu",
             read_mode: "Read", edit_mode: "Edit",
             outline: "Outline", no_headings: "No headings",
             search_ph: "Search", replace_ph: "Replace with…",
@@ -160,11 +169,14 @@ pub fn get(lang: u64) -> Strings {
             theme_night: "Night", theme_black: "Pure Black",
             btn_save: "Save", btn_discard: "Don't Save", btn_cancel: "Cancel",
             dlg_unsaved_title: "Unsaved Changes",
-            dlg_unsaved_body: "This document has unsaved changes. Choose what to do before leaving.",
+            dlg_unsaved_body: "Unsaved changes — choose what to do before leaving.",
             dlg_external_title: "File Changed on Disk",
-            dlg_external_body: "Another program modified this file on disk while you have unsaved edits.",
+            dlg_external_body: "The file changed on disk and you have unsaved edits.",
             btn_keep_mine: "Keep My Edits", btn_load_disk: "Load Disk Version",
             dlg_err_title: "Could Not Save File", btn_ok: "OK",
+            btn_got_it: "Got it",
+            about_close_hint: "Esc or click outside to close",
+            lang_switch: "Language: English → 中文",
             about_text_1: "Ctrl+O Open file · Ctrl+Shift+O Open folder · Ctrl+P Quick open",
             about_text_2: "Ctrl+E Read/Edit · Ctrl+S Save · Ctrl+R Reload",
             about_text_3: "Ctrl+F Find · Ctrl+H Replace · Enter / F3 Next",
