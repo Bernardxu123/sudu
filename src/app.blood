@@ -160,17 +160,18 @@ pub fn body_size(a: App) -> f32 {
 }
 
 pub fn content_max_width(a: App, base_width: f32) -> f32 {
+    let _b = base_width
     match a.width_mode {
-        0u64 => 640.0
-        2u64 => 940.0
-        _ => base_width
+        0u64 => 720.0
+        _ => 100000.0
     }
 }
 
 pub fn content_width(a: App) -> f32 {
     let side = if a.sidebar_open { SIDEBAR_W } else { 0.0 }
     let ln = if a.show_line_numbers { LINENUM_W } else { 0.0 }
-    let avail = a.win_w - side - ln - CONTENT_SIDE_PAD * 2.0
+    let side_pad = if a.width_mode == 2u64 { 20.0 } else if a.win_w < 720.0 { 24.0 } else { CONTENT_SIDE_PAD }
+    let avail = a.win_w - side - ln - side_pad * 2.0
     let max_w = content_max_width(a, theme.get(a.theme_idx).width)
     let floor_w = std.num.min(MIN_CONTENT_W, std.num.max(120.0, a.win_w - side - ln - 24.0))
     std.num.clamp(avail, floor_w, std.num.max(floor_w, max_w))
