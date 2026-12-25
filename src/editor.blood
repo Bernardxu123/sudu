@@ -266,7 +266,7 @@ pub fn insert_table_block(ed_in: Editor, d_in: doc.Doc) -> (doc.Doc, Editor) {
         is_task: false, checked: false, lang: "", plain: "H1\nH2\nH3\n\n\n",
         runs: [], cells: [], rows: 2u32, cols: 3u32, alignments: [0u32, 0u32, 0u32],
         is_html_table: false, img_src: "", img_alt: "", raw_start: 0, raw_end: 0,
-        edited: true, line_start: 1u64, line_span: 3u64, height_px: 110.0, content_rev: 1u64,
+        edited: true, line_start: 1u64, line_span: 3u64, code_fence_lines: 0u32, height_px: 110.0, content_rev: 1u64,
     }
     d.next_id += 1u64
     for r in 0..2u32 {
@@ -382,27 +382,7 @@ fn insert_text_no_sel(ed_in: Editor, d_in: doc.Doc, text: str) -> (doc.Doc, Edit
         let new_c = Pos { block: b_idx, cell: 0u32, offset: ed.caret.offset + text.len().to_u32() }
         let last_ch: u8 = if text.len() > 0 { text.byte(text.len() - 1) } else { 0u8 }
         if last_ch == 32u8 {
-            let stripped = new_b.plain.trim()
-            let conv_kind: u32 = 0u32
-            let conv_level: u32 = 0u32
-            let conv_ord = false
-            let prefix_len: u64 = 0u64
-            if stripped == "#" { conv_kind = doc.KIND_H; conv_level = 1u32; prefix_len = 2u64 }
-            else if stripped == "##" { conv_kind = doc.KIND_H; conv_level = 2u32; prefix_len = 3u64 }
-            else if stripped == "###" { conv_kind = doc.KIND_H; conv_level = 3u32; prefix_len = 4u64 }
-            else if stripped == "####" { conv_kind = doc.KIND_H; conv_level = 4u32; prefix_len = 5u64 }
-            else if stripped == "#####" { conv_kind = doc.KIND_H; conv_level = 5u32; prefix_len = 6u64 }
-            else if stripped == "######" { conv_kind = doc.KIND_H; conv_level = 6u32; prefix_len = 7u64 }
-            else if stripped == "-" || stripped == "*" || stripped == "+" { conv_kind = doc.KIND_LI; prefix_len = 2u64 }
-            else if stripped == ">" { conv_kind = doc.KIND_QUOTE; conv_level = 1u32; prefix_len = 2u64 }
-            else if stripped == "1." { conv_kind = doc.KIND_LI; conv_ord = true; prefix_len = 3u64 }
-            if conv_kind != 0u32 && new_b.plain.len() <= prefix_len {
-                new_b.kind = conv_kind; new_b.level = conv_level; new_b.list_ordered = conv_ord
-                new_b.bullet = if conv_ord { 46u32 } else { 45u32 }
-                new_b.plain = "".clone()
-                new_b.runs = []
-                new_c.offset = 0u32
-            }
+            let _hit = apply_md_shortcut(mut new_b, mut new_c, last_ch)
         } else if last_ch == '*' || last_ch == '`' || last_ch == '~' {
             new_b = try_inline_wrap(new_b, mut new_c)
         }
@@ -449,6 +429,7 @@ fn insert_text_no_sel(ed_in: Editor, d_in: doc.Doc, text: str) -> (doc.Doc, Edit
         fb.lang = f_trim[3..].trim().clone()
         fb.plain = "".clone()
         fb.runs = []
+        fb.code_fence_lines = 1u32
     } else if f_trim == "---" || f_trim == "***" {
         fb.kind = doc.KIND_RULE; fb.plain = "".clone(); fb.runs = []
     }
@@ -551,33 +532,103 @@ pub fn move_caret_right(ed_in: Editor, d: doc.Doc, shift: bool, word: bool) -> E
     ed
 }
 
+// Replaces byte range [s, e) of a style run list with `ins`, keeping every run outside the range intact.
+// `ins` inherits flags/link from the run immediately to the left of `s` (or, at the start of the text,
+// from the run to the right), falling back to `default_flags` when the list is empty.
+fn replace_runs_range(runs: [doc.Run], s: u64, e: u64, ins: str, default_flags: u32) -> Vec<doc.Run> {
+    let left: Vec<doc.Run> = []
+    let right: Vec<doc.Run> = []
+    let total: u64 = 0
+    for i in 0..runs.len() { total += runs[i].text.len() }
+    let cs = std.num.min(s, total)
+    let ce = std.num.max(cs, std.num.min(e, total))
+    let ins_flags: u32 = default_flags
+    let ins_link: str = "".clone()
+    let found = false
+    // Prefer the left neighbour: the run containing byte cs - 1.
+    if cs > 0u64 {
+        let p: u64 = 0
+        for i in 0..runs.len() {
+            let rl = runs[i].text.len()
+            if rl > 0u64 && p < cs && cs <= p + rl {
+                ins_flags = runs[i].flags
+                ins_link = runs[i].link.clone()
+                found = true
+                break
+            }
+            p += rl
+        }
+    }
+    // Otherwise use the right neighbour: the run containing byte cs.
+    if !found && cs < total {
+        let p: u64 = 0
+        for i in 0..runs.len() {
+            let rl = runs[i].text.len()
+            if rl > 0u64 && p <= cs && cs < p + rl {
+                ins_flags = runs[i].flags
+                ins_link = runs[i].link.clone()
+                found = true
+                break
+            }
+            p += rl
+        }
+    }
+    let pos: u64 = 0
+    for i in 0..runs.len() {
+        let r = runs[i].clone()
+        let rl = r.text.len()
+        let rs = pos
+        let re = pos + rl
+        pos = re
+        if rl == 0u64 { continue }
+        if rs < cs {
+            let ke = std.num.min(re, cs)
+            if ke > rs {
+                left.push(doc.Run { text: r.text[0..ke - rs].clone(), flags: r.flags, link: r.link.clone() })
+            }
+        }
+        if re > ce {
+            let ks = std.num.max(rs, ce)
+            if re > ks {
+                right.push(doc.Run { text: r.text[ks - rs..].clone(), flags: r.flags, link: r.link.clone() })
+            }
+        }
+    }
+    let out: Vec<doc.Run> = []
+    for i in 0..left.len() { out.push(left[i].clone()) }
+    if !ins.is_empty() {
+        out.push(doc.Run { text: ins.clone(), flags: ins_flags, link: ins_link.clone() })
+    }
+    for i in 0..right.len() { out.push(right[i].clone()) }
+    doc.merge_runs(out)
+}
+
 fn mutate_unit(b: doc.Block, cell: u32, off: u64, del_len: u64, ins: str) -> doc.Block {
     let out_b = b.clone()
     if out_b.kind == doc.KIND_TABLE {
         if cell.to_u64() >= out_b.cells.len() { return out_b }
         let idx = cell.to_u64()
         let old_plain = out_b.cells[idx].plain
-        let s = std.num.min(off, old_plain.len())
-        let e = std.num.min(off + del_len, old_plain.len())
-        let nt = "${old_plain[0..s]}${ins}${old_plain[e..]}"
-        out_b.cells[idx].plain = nt.clone()
-        out_b.cells[idx].runs = [doc.Run { text: nt, flags: 0, link: "" }]
-        let bp: str = ""
-        for ci in 0..out_b.cells.len() {
-            if ci > 0 { bp.push("\n") }
-            bp.push(out_b.cells[ci].plain)
-        }
+        let s = old_plain.floor_char_boundary(std.num.min(off, old_plain.len()))
+        let e = old_plain.floor_char_boundary(std.num.min(off + del_len, old_plain.len()))
+        let nruns = replace_runs_range(out_b.cells[idx].runs, s, e, ins, 0u32)
+        let nt = concat_plain(nruns)
+        out_b.cells[idx].plain = nt
+        out_b.cells[idx].runs = nruns
+        let bp = rebuild_table_plain_of(out_b)
         out_b.plain = bp
         out_b.edited = true
         out_b.content_rev += 1u64
         return out_b
     }
     let old_plain = out_b.plain
-    let s = std.num.min(off, old_plain.len())
-    let e = std.num.min(off + del_len, old_plain.len())
-    let nt = "${old_plain[0..s]}${ins}${old_plain[e..]}"
-    out_b.plain = nt.clone()
-    out_b.runs = [doc.Run { text: nt, flags: if out_b.kind == doc.KIND_CODE { 4u32 } else { 0u32 }, link: "" }]
+    let s = old_plain.floor_char_boundary(std.num.min(off, old_plain.len()))
+    let e = old_plain.floor_char_boundary(std.num.min(off + del_len, old_plain.len()))
+    let def_flags: u32 = if out_b.kind == doc.KIND_CODE { 4u32 } else { 0u32 }
+    let nruns = replace_runs_range(out_b.runs, s, e, ins, def_flags)
+    let nt = concat_plain(nruns)
+    out_b.plain = nt
+    out_b.runs = nruns
     out_b.edited = true
     out_b.content_rev += 1u64
     out_b
@@ -998,6 +1049,36 @@ pub fn toggle_style(ed_in: Editor, d_in: doc.Doc, style_bit: u32) -> (doc.Doc, E
     (d, ed)
 }
 
+// Markdown block shortcut: typing a space after "#".."######", "-"/"*"/"+", ">" or "1." turns the
+// current block into a heading / list item / quote and clears the marker prefix (caret moves to offset 0).
+fn apply_md_shortcut(mut nb: doc.Block, mut nc: Pos, last_ch: u8) -> bool {
+    if last_ch != 32u8 { return false }
+    if nb.kind == doc.KIND_CODE || nb.kind == doc.KIND_TABLE || nb.kind == doc.KIND_RULE || nb.kind == doc.KIND_IMG { return false }
+    let stripped = nb.plain.trim()
+    let conv_kind: u32 = 0u32
+    let conv_level: u32 = 0u32
+    let conv_ord = false
+    let prefix_len: u64 = 0u64
+    if stripped == "#" { conv_kind = doc.KIND_H; conv_level = 1u32; prefix_len = 2u64 }
+    else if stripped == "##" { conv_kind = doc.KIND_H; conv_level = 2u32; prefix_len = 3u64 }
+    else if stripped == "###" { conv_kind = doc.KIND_H; conv_level = 3u32; prefix_len = 4u64 }
+    else if stripped == "####" { conv_kind = doc.KIND_H; conv_level = 4u32; prefix_len = 5u64 }
+    else if stripped == "#####" { conv_kind = doc.KIND_H; conv_level = 5u32; prefix_len = 6u64 }
+    else if stripped == "######" { conv_kind = doc.KIND_H; conv_level = 6u32; prefix_len = 7u64 }
+    else if stripped == "-" || stripped == "*" || stripped == "+" { conv_kind = doc.KIND_LI; prefix_len = 2u64 }
+    else if stripped == ">" { conv_kind = doc.KIND_QUOTE; conv_level = 1u32; prefix_len = 2u64 }
+    else if stripped == "1." { conv_kind = doc.KIND_LI; conv_ord = true; prefix_len = 3u64 }
+    if conv_kind == 0u32 || nb.plain.len() > prefix_len { return false }
+    nb.kind = conv_kind
+    nb.level = conv_level
+    nb.list_ordered = conv_ord
+    nb.bullet = if conv_ord { 46u32 } else { 45u32 }
+    nb.plain = "".clone()
+    nb.runs = []
+    nc.offset = 0u32
+    true
+}
+
 fn try_inline_wrap(b: doc.Block, mut out_c: Pos) -> doc.Block {
     let pl = b.plain
     if pl.ends_with("**") && pl.len() >= 5u64 {
@@ -1175,6 +1256,7 @@ pub fn insert_text_inplace(mut d: doc.Doc, mut ed: editor.Editor, text_in: str) 
         let pair = insert_text(ed, d, text)
         d = pair.0
         ed = pair.1
+        return
     }
     let bi = ed.caret.block
     if bi >= d.blocks.len() { return }
@@ -1187,32 +1269,26 @@ pub fn insert_text_inplace(mut d: doc.Doc, mut ed: editor.Editor, text_in: str) 
         let cell_txt = b.cells[ci.to_u64()].plain.clone()
         let off = std.num.min(ed.caret.offset.to_u64(), cell_txt.len())
         let s0 = cell_txt.floor_char_boundary(off)
-        let nt = "${cell_txt[0..s0]}${text}${cell_txt[s0..]}"
-        let mut_nb = mutate_unit(old_b, ci, off, 0u64, text)
-        mut_nb.cells[ci.to_u64()].runs = [doc.Run { text: nt.clone(), flags: 0, link: "" }]
+        let mut_nb = mutate_unit(old_b, ci, s0, 0u64, text)
+        let old_w = doc.count_words(cell_txt)
+        let new_w = doc.count_words(unit_plain_of(mut_nb, ci))
         d.blocks[bi] = mut_nb.clone()
+        if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
         d.rev += 1u64
-        let nc = Pos { block: bi, cell: ci, offset: (off + text.len()).to_u32() }
+        let nc = Pos { block: bi, cell: ci, offset: (s0 + text.len()).to_u32() }
         let oc = ed.caret
         let oa = ed.anchor
         record_single_block(mut ed, move old_b, move mut_nb, bi, oc, oa, nc, clear_anchor(nc))
         ed.caret = nc
+        ed.anchor = clear_anchor(nc)
         ed.dirty = true
         return
     }
     if text.contains("\n") {
-        // Multi-line insert: fall back to single-block tail split without cloning doc
-        let off = std.num.min(ed.caret.offset.to_u64(), b.plain.len())
-        let old_b = b.clone()
-        let nb = mutate_unit(b, 0u32, off, 0u64, text)
-        d.blocks[bi] = nb.clone()
-        d.rev += 1u64
-        let nc = Pos { block: bi, cell: 0u32, offset: (off + text.len()).to_u32() }
-        let oc = ed.caret
-        let oa = ed.anchor
-        record_single_block(mut ed, move old_b, move nb, bi, oc, oa, nc, clear_anchor(nc))
-        ed.caret = nc
-        ed.dirty = true
+        // Multi-line insert: reuse the block-splitting path in insert_text (records undo, rebuilds metadata)
+        let pair = insert_text(ed, d, text)
+        d = pair.0
+        ed = pair.1
         return
     }
     let old_w = doc.count_words(b.plain)
@@ -1220,14 +1296,20 @@ pub fn insert_text_inplace(mut d: doc.Doc, mut ed: editor.Editor, text_in: str) 
     let nb = mutate_unit(b, 0u32, off, 0u64, text)
     let old_b = b.clone()
     let nc = Pos { block: bi, cell: 0u32, offset: (off + text.len()).to_u32() }
+    let last_ch: u8 = if text.len() > 0u64 { text.byte(text.len() - 1u64) } else { 0u8 }
+    if last_ch == 32u8 {
+        let _hit = apply_md_shortcut(mut nb, mut nc, last_ch)
+    } else if last_ch == 42u8 || last_ch == 96u8 || last_ch == 126u8 {
+        nb = try_inline_wrap(nb, mut nc)
+    }
     d.blocks[bi] = nb.clone()
     if nb.kind != b.kind { doc.rebuild_metadata_headings_only(mut d) }
     let new_w = doc.count_words(nb.plain)
     if old_w > new_w { d.words = d.words - std.num.min(d.words, old_w - new_w) } else { d.words += new_w - old_w }
     d.rev += 1u64
     let oc = ed.caret
-        let oa = ed.anchor
-        record_single_block(mut ed, move old_b, move nb, bi, oc, oa, nc, clear_anchor(nc))
+    let oa = ed.anchor
+    record_single_block(mut ed, move old_b, move nb, bi, oc, oa, nc, clear_anchor(nc))
     ed.caret = nc
     ed.anchor = clear_anchor(nc)
     ed.dirty = true
@@ -1315,3 +1397,261 @@ pub fn backspace_inplace(mut d: doc.Doc, mut ed: editor.Editor) {
     }
 }
 
+
+test "rich text inplace edit preserves bold and link runs" {
+    provide { ffi.Native } {
+        let src = "**加粗** 和 [链接](http://a.com) 普通文字\n"
+        let d = doc.parse(src, "t.md")
+        assert(d.blocks.len() == 1u64)
+        assert(doc.serialize(d) == src)
+        let plain0 = d.blocks[0u64].plain.clone()
+        assert(plain0 == "加粗 和 链接 普通文字")
+        assert(d.blocks[0u64].runs.len() == 4u64)
+        let at = plain0.find("文字") ?? 0u64
+        let ed = Editor.new()
+        ed.caret = Pos { block: 0u64, cell: 0u32, offset: at.to_u32() }
+        insert_text_inplace(mut d, mut ed, "汉")
+        assert(d.blocks[0u64].plain == "加粗 和 链接 普通汉文字")
+        assert(concat_plain(d.blocks[0u64].runs) == d.blocks[0u64].plain)
+        let out = doc.serialize(d)
+        assert(out == "**加粗** 和 [链接](http://a.com) 普通汉文字\n")
+        assert(out.contains("**加粗**"))
+        assert(out.contains("[链接](http://a.com)"))
+        let seen_bold = false
+        let seen_link = false
+        for ri in 0..d.blocks[0u64].runs.len() {
+            let r = d.blocks[0u64].runs[ri]
+            if r.text == "加粗" && (r.flags & 1u32) != 0u32 { seen_bold = true }
+            if r.text == "链接" && (r.flags & 16u32) != 0u32 && r.link == "http://a.com" { seen_link = true }
+        }
+        assert(seen_bold && seen_link)
+
+        // undo restores original text, runs and serialization; redo re-applies with styles intact
+        undo_inplace(mut d, mut ed)
+        assert(d.blocks[0u64].plain == plain0)
+        assert(d.blocks[0u64].runs.len() == 4u64)
+        assert(doc.serialize(d) == src)
+        redo_inplace(mut d, mut ed)
+        assert(d.blocks[0u64].plain == "加粗 和 链接 普通汉文字")
+        assert(doc.serialize(d).contains("**加粗**") && doc.serialize(d).contains("[链接](http://a.com)"))
+    }
+}
+
+test "rich text insertion at run boundaries inherits neighbor style" {
+    provide { ffi.Native } {
+        // insertion at the left boundary of a link run prefers the plain left neighbour
+        let src = "普通 [链接](http://a.com) 结尾\n"
+        let d = doc.parse(src, "t.md")
+        let plain0 = d.blocks[0u64].plain.clone()
+        let at_link = plain0.find("链接") ?? 0u64
+        let ed = Editor.new()
+        ed.caret = Pos { block: 0u64, cell: 0u32, offset: at_link.to_u32() }
+        insert_text_inplace(mut d, mut ed, "A")
+        let out1 = doc.serialize(d)
+        assert(out1 == "普通 A[链接](http://a.com) 结尾\n")
+
+        // insertion inside the link text inherits the link destination
+        let d2 = doc.parse(src, "t.md")
+        let plain2 = d2.blocks[0u64].plain.clone()
+        let at_in = plain2.find("接") ?? 0u64
+        let ed2 = Editor.new()
+        ed2.caret = Pos { block: 0u64, cell: 0u32, offset: at_in.to_u32() }
+        insert_text_inplace(mut d2, mut ed2, "B")
+        let out2 = doc.serialize(d2)
+        assert(out2 == "普通 [链B接](http://a.com) 结尾\n")
+        let link_ok = false
+        for ri in 0..d2.blocks[0u64].runs.len() {
+            let r = d2.blocks[0u64].runs[ri]
+            if r.text == "链B接" && (r.flags & 16u32) != 0u32 && r.link == "http://a.com" { link_ok = true }
+        }
+        assert(link_ok)
+
+        // insertion at offset 0 (no left neighbour) inherits the right run style
+        let d3 = doc.parse("**粗体** 普通\n", "t.md")
+        let ed3 = Editor.new()
+        ed3.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d3, mut ed3, "X")
+        assert(doc.serialize(d3) == "**X粗体** 普通\n")
+    }
+}
+
+test "delete forward keeps surrounding rich text styles" {
+    provide { ffi.Native } {
+        let src = "**加粗** 和 [链接](http://a.com) 普通文字\n"
+        let d = doc.parse(src, "t.md")
+        let plain0 = d.blocks[0u64].plain.clone()
+        // delete forward at start of "普通" (inside plain run) removes "普"
+        let at = plain0.find("普通") ?? 0u64
+        let ed = Editor.new()
+        ed.caret = Pos { block: 0u64, cell: 0u32, offset: at.to_u32() }
+        let del = delete_forward(ed, d)
+        let d2 = del.0
+        assert(d2.blocks[0u64].plain == "加粗 和 链接 通文字")
+        let out = doc.serialize(d2)
+        assert(out.contains("**加粗**"))
+        assert(out.contains("[链接](http://a.com)"))
+        assert(out.contains("通文字"))
+    }
+}
+
+test "GFM table cell edit preserves inline styles" {
+    provide { ffi.Native } {
+        let src = "| Name | Info |\n| --- | --- |\n| **bold** | [link](http://a.com) |\n"
+        let d = doc.parse(src, "t.md")
+        assert(doc.serialize(d) == src)
+        let tb = d.blocks[0u64].clone()
+        assert(tb.cells.len() == 4u64)
+        assert(tb.cells[2u64].plain == "bold")
+        assert((tb.cells[2u64].runs[0u64].flags & 1u32) != 0u32)
+        assert(tb.cells[3u64].plain == "link")
+        assert((tb.cells[3u64].runs[0u64].flags & 16u32) != 0u32 && tb.cells[3u64].runs[0u64].link == "http://a.com")
+        let ed = Editor.new()
+        ed.caret = Pos { block: 0u64, cell: 3u32, offset: 1u32 }
+        let pair = insert_text(ed, d, "X")
+        let d2 = pair.0
+        assert(d2.blocks[0u64].cells[3u64].plain == "lXink")
+        assert(concat_plain(d2.blocks[0u64].cells[3u64].runs) == "lXink")
+        let out = doc.serialize(d2)
+        assert(out.contains("**bold**"))
+        assert(out.contains("[lXink](http://a.com)"))
+        assert(out.starts_with("| Name | Info |\n| --- | --- |\n"))
+    }
+}
+
+test "HTML table cell edit serializes cells with spans and escaping" {
+    provide { ffi.Native } {
+        let src = "intro\n\n<table><tr><th colspan=\"2\">A &amp; B</th></tr><tr><td rowspan=\"2\">x&lt;y</td><td>line1<br>line2</td></tr></table>\n\noutro\n"
+        let d = doc.parse(src, "h.md")
+        assert(doc.serialize(d) == src)
+        assert(d.blocks[1u64].kind == doc.KIND_TABLE && d.blocks[1u64].is_html_table)
+        let ed = Editor.new()
+        ed.caret = Pos { block: 1u64, cell: 0u32, offset: 1u32 }
+        let pair = insert_text(ed, d, "!")
+        let d2 = pair.0
+        assert(d2.blocks[1u64].cells[0u64].plain == "A! & B")
+        let out = doc.serialize(d2)
+        let expect = "intro\n\n<table>\n  <tr><th colspan=\"2\">A! &amp; B</th></tr>\n  <tr><td rowspan=\"2\">x&lt;y</td><td>line1<br>line2</td></tr>\n</table>\n\noutro\n"
+        assert(out == expect)
+        // non-table blocks around it are preserved verbatim
+        assert(out.starts_with("intro\n\n"))
+        assert(out.ends_with("\n\noutro\n"))
+    }
+}
+
+test "insert_text_inplace markdown shortcut triggers" {
+    provide { ffi.Native } {
+        // "#" then space -> H1
+        let d0 = doc.parse("abc", "x.md")
+        d0.blocks[0u64].plain = "".clone()
+        d0.blocks[0u64].runs = []
+        let ed = Editor.new()
+        ed.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d0, mut ed, "#")
+        assert(d0.blocks[0u64].kind == doc.KIND_P)
+        insert_text_inplace(mut d0, mut ed, " ")
+        assert(d0.blocks[0u64].kind == doc.KIND_H && d0.blocks[0u64].level == 1u32)
+        assert(d0.blocks[0u64].plain.is_empty())
+        assert(ed.caret.offset == 0u32)
+        assert(d0.headings.len() == 1u64)
+        assert(doc.serialize(d0) == "# ")
+
+        // "##" then space -> H2
+        let d1 = doc.parse("abc", "x.md")
+        d1.blocks[0u64].plain = "".clone()
+        d1.blocks[0u64].runs = []
+        let e1 = Editor.new()
+        e1.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d1, mut e1, "##")
+        insert_text_inplace(mut d1, mut e1, " ")
+        assert(d1.blocks[0u64].kind == doc.KIND_H && d1.blocks[0u64].level == 2u32 && d1.blocks[0u64].plain.is_empty())
+
+        // "-" then space -> bullet list item
+        let d2 = doc.parse("abc", "x.md")
+        d2.blocks[0u64].plain = "".clone()
+        d2.blocks[0u64].runs = []
+        let e2 = Editor.new()
+        e2.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d2, mut e2, "-")
+        insert_text_inplace(mut d2, mut e2, " ")
+        assert(d2.blocks[0u64].kind == doc.KIND_LI && !d2.blocks[0u64].list_ordered && d2.blocks[0u64].plain.is_empty())
+        assert(e2.caret.offset == 0u32)
+
+        // "*" then space -> bullet list item
+        let d2b = doc.parse("abc", "x.md")
+        d2b.blocks[0u64].plain = "".clone()
+        d2b.blocks[0u64].runs = []
+        let e2b = Editor.new()
+        e2b.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d2b, mut e2b, "*")
+        insert_text_inplace(mut d2b, mut e2b, " ")
+        assert(d2b.blocks[0u64].kind == doc.KIND_LI && !d2b.blocks[0u64].list_ordered)
+
+        // "1." then space -> ordered list item
+        let d3 = doc.parse("abc", "x.md")
+        d3.blocks[0u64].plain = "".clone()
+        d3.blocks[0u64].runs = []
+        let e3 = Editor.new()
+        e3.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d3, mut e3, "1.")
+        insert_text_inplace(mut d3, mut e3, " ")
+        assert(d3.blocks[0u64].kind == doc.KIND_LI && d3.blocks[0u64].list_ordered && d3.blocks[0u64].plain.is_empty())
+
+        // ">" then space -> quote
+        let d4 = doc.parse("abc", "x.md")
+        d4.blocks[0u64].plain = "".clone()
+        d4.blocks[0u64].runs = []
+        let e4 = Editor.new()
+        e4.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d4, mut e4, ">")
+        insert_text_inplace(mut d4, mut e4, " ")
+        assert(d4.blocks[0u64].kind == doc.KIND_QUOTE && d4.blocks[0u64].plain.is_empty())
+
+        // ordinary text stays a paragraph with the typed space
+        let d5 = doc.parse("abc", "x.md")
+        d5.blocks[0u64].plain = "".clone()
+        d5.blocks[0u64].runs = []
+        let e5 = Editor.new()
+        e5.caret = Pos { block: 0u64, cell: 0u32, offset: 0u32 }
+        insert_text_inplace(mut d5, mut e5, "hello")
+        insert_text_inplace(mut d5, mut e5, " ")
+        assert(d5.blocks[0u64].kind == doc.KIND_P && d5.blocks[0u64].plain == "hello ")
+        assert(d5.headings.len() == 0u64)
+    }
+}
+
+test "insert_text_inplace multi-line insert splits blocks and serializes cleanly" {
+    provide { ffi.Native } {
+        let src = "第一段\n\nhello world\n\n最后一段\n"
+        let d = doc.parse(src, "m.md")
+        assert(d.blocks.len() == 3u64)
+        let ed = Editor.new()
+        ed.caret = Pos { block: 1u64, cell: 0u32, offset: 5u32 }
+        insert_text_inplace(mut d, mut ed, "\n第二行")
+        assert(d.blocks.len() == 4u64)
+        assert(d.blocks[1u64].plain == "hello")
+        assert(d.blocks[2u64].plain == "第二行 world")
+        assert(ed.caret.block == 2u64 && ed.caret.offset == "第二行".len().to_u32())
+        assert(ed.undo.len() == 1u64)
+        let out = doc.serialize(d)
+        assert(out == "第一段\n\nhello\n\n第二行 world\n\n最后一段\n")
+        undo_inplace(mut d, mut ed)
+        assert(d.blocks.len() == 3u64)
+        assert(doc.serialize(d) == src)
+    }
+}
+
+test "edited CRLF document serializes verbatim except edited block" {
+    provide { ffi.Native } {
+        let src = "---\r\ntitle: T\r\n---\r\n\r\n# 标题\r\n\r\n正文 **粗体** 尾部\r\n\r\n结尾\r\n"
+        let d = doc.parse(src, "e.md")
+        assert(d.blocks.len() == 3u64)
+        let plain0 = d.blocks[1u64].plain.clone()
+        assert(plain0 == "正文 粗体 尾部")
+        let ed = Editor.new()
+        ed.caret = Pos { block: 1u64, cell: 0u32, offset: (plain0.find("尾部") ?? 0u64).to_u32() }
+        insert_text_inplace(mut d, mut ed, "新")
+        let out = doc.serialize(d)
+        let expect = "---\r\ntitle: T\r\n---\r\n\r\n# 标题\r\n\r\n正文 **粗体** 新尾部\r\n\r\n结尾\r\n"
+        assert(out == expect)
+    }
+}
