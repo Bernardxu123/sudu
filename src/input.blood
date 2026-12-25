@@ -193,9 +193,9 @@ pub fn header_btn_at(a: app.App, x: f32, y: f32) -> u64 {
     if hit_rect(x, y, xr - 158.0, 7.0, 32.0, 28.0) { return BTN_SETTINGS }
     if hit_rect(x, y, xr - 194.0, 7.0, 32.0, 28.0) { return BTN_FIND }
     if hit_rect(x, y, xr - 230.0, 7.0, 32.0, 28.0) { return BTN_LANG }
-    let px = xr - 244.0 - 138.0
-    if hit_rect(x, y, px, 7.0, 69.0, 28.0) { return BTN_MODE_READ }
-    if hit_rect(x, y, px + 69.0, 7.0, 69.0, 28.0) { return BTN_MODE_EDIT }
+    let px = xr - 244.0 - 148.0
+    if hit_rect(x, y, px, 7.0, 74.0, 28.0) { return BTN_MODE_READ }
+    if hit_rect(x, y, px + 74.0, 7.0, 74.0, 28.0) { return BTN_MODE_EDIT }
     BTN_NONE
 }
 
@@ -580,77 +580,93 @@ pub fn request_close(mut a: app.App) needs { ffi.Native, std.sys.Fs, std.sys.Env
 }
 
 pub fn settings_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys.Fs, std.sys.Env } {
-    // Settings panel positioned below settings button (right-aligned, width 276)
-    let panel_w: f32 = 280.0
-    let px = a.win_w - panel_w - 12.0
+    let panel_w: f32 = 300.0
+    let px = a.win_w - panel_w - 14.0
     let py = app.HEADER_H + 6.0
-    if !hit_rect(x, y, px, py, panel_w, 430.0) {
+    if x < px || x > px + panel_w || y < py || y > py + 400.0 {
         a.settings_open = false
         return
     }
     let lx = x - px
     let ly = y - py
-    // Theme swatches row: y in [52..92]
-    if ly >= 52.0 && ly <= 92.0 {
+    // Theme swatches: ly in [36..80], each swatch x in [16 + i*53 .. 16 + i*53 + 47]
+    if ly >= 36.0 && ly <= 80.0 {
         for i in 0..5u64 {
-            let sx: f32 = 16.0 + i.to_f32() * 50.0
-            if hit_rect(lx, ly, sx, 0.0, 44.0, 40.0) {
+            let sx = 16.0 + i.to_f32() * 53.0
+            if lx >= sx && lx <= sx + 47.0 {
                 action.set_theme(mut a, theme.ui_order(i))
                 return
             }
         }
+        return
     }
-    // Font size stepper row y in [132..168]
-    if ly >= 130.0 && ly <= 168.0 {
-        if hit_rect(lx, ly, panel_w - 112.0, 0.0, 32.0, 34.0) {
+    // Font size steppers: ly in [88..126], minus lx in [panel_w-108..panel_w-68], plus [panel_w-64..panel_w-24]
+    if ly >= 88.0 && ly <= 126.0 {
+        if lx >= panel_w - 108.0 && lx <= panel_w - 68.0 {
             a.font_scale = std.num.clamp(a.font_scale - 0.05, 0.8, 1.6)
-            action.relayout_keep_ratio(mut a); action.persist(mut a)
+            action.relayout_keep_ratio(mut a)
+            action.persist(mut a)
             return
         }
-        if hit_rect(lx, ly, panel_w - 40.0, 0.0, 32.0, 34.0) {
+        if lx >= panel_w - 64.0 && lx <= panel_w - 24.0 {
             a.font_scale = std.num.clamp(a.font_scale + 0.05, 0.8, 1.6)
-            action.relayout_keep_ratio(mut a); action.persist(mut a)
+            action.relayout_keep_ratio(mut a)
+            action.persist(mut a)
             return
         }
+        return
     }
-    // Width segment row y in [176..210]
-    if ly >= 174.0 && ly <= 210.0 {
+    // Width segments: ly in [130..170], 3 segments lx in [panel_w-176 + i*53 .. +48]
+    if ly >= 130.0 && ly <= 170.0 {
         for i in 0..3u64 {
-            if hit_rect(lx, ly, panel_w - 182.0 + i.to_f32() * 54.0, 0.0, 54.0, 32.0) {
+            let wx = panel_w - 176.0 + i.to_f32() * 53.0
+            if lx >= wx && lx <= wx + 48.0 {
                 a.width_mode = i
-                action.relayout_keep_ratio(mut a); action.persist(mut a)
+                action.relayout_keep_ratio(mut a)
+                action.persist(mut a)
                 return
             }
         }
-    }
-    // Toggle rows
-    if ly >= 218.0 && ly <= 248.0 {
-        a.show_line_numbers = !a.show_line_numbers
-        a.session.show_line_numbers = a.show_line_numbers
-        action.relayout_keep_ratio(mut a); action.persist(mut a)
         return
     }
-    if ly >= 252.0 && ly <= 282.0 {
+    if ly >= 176.0 && ly <= 210.0 {
+        a.show_line_numbers = !a.show_line_numbers
+        a.session.show_line_numbers = a.show_line_numbers
+        action.relayout_keep_ratio(mut a)
+        action.persist(mut a)
+        return
+    }
+    if ly >= 212.0 && ly <= 246.0 {
         a.session.auto_save = !a.session.auto_save
         action.persist(mut a)
         return
     }
-    if ly >= 286.0 && ly <= 316.0 {
+    if ly >= 248.0 && ly <= 282.0 {
         a.offline = !a.offline
         action.persist(mut a)
         return
     }
-    if ly >= 320.0 && ly <= 350.0 {
+    if ly >= 294.0 && ly <= 332.0 {
         action.toggle_lang(mut a)
         return
     }
-    if ly >= 354.0 && ly <= 384.0 {
-        ffi.Native.clear_img_cache()
+    if ly >= 332.0 && ly <= 360.0 {
+        let _cc = ffi.Native.clear_img_cache()
         a.notice = i18n.get(a.lang).status_clear_cache_done.clone()
         a.notice_at_ns = app.now_ns()
         return
     }
-    // Body font cycle row y [390..420]? Panel height: keep fonts inside settings panel (extend panel to 470px).
+    if ly >= 360.0 && ly <= 394.0 {
+        a.settings_open = false
+        let outb = Vec.with_capacity<u8>(4096)
+        for _i in 0..4096u64 { outb.push(0u8) }
+        let n = ffi.Native.open_dialog(a.win, mut outb)
+        if n > 0u32 {
+            let picked = std.text.from_utf8_lossy(outb[..n.to_u64()]).clone()
+            action.can_leave(mut a, 2u64, picked)
+        }
+        return
+    }
 }
 
 pub fn apply_inplace_fast(mut a: app.App, kind: u64, text: str) needs { ffi.Native } {

@@ -199,8 +199,11 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
 
     // Edit toolbar (if editing and y in toolbar band)
     if a.editing {
-        let tb_top = a.win_h - app.STATUS_H - 34.0
-        if y >= tb_top && y < a.win_h - app.STATUS_H {
+        let in_t = a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE
+        let bw: f32 = if in_t { 720.0 } else { 290.0 }
+        let bx = (a.win_w - bw) * 0.5
+        let tb_top = a.win_h - app.STATUS_H - 48.0
+        if x >= bx - 6.0 && x <= bx + bw + 6.0 && y >= tb_top && y < tb_top + 48.0 {
             uiclick.edit_toolbar_click(mut a, x, y)
             return
         }
@@ -272,7 +275,7 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
             let pos = editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_u8.to_u32() }
             if a.editing {
                 if shift { a.editor.anchor = if a.editor.anchor.offset == u32.MAX { a.editor.caret } else { a.editor.anchor } }
-                else { a.editor.anchor = editor.clear_anchor(pos) }
+                else { a.editor.anchor = pos }
                 a.editor.caret = pos
                 a.dragging_sel = true
             } else {
@@ -320,6 +323,9 @@ pub fn on_mouse_move(mut a: app.App, x: f32, y: f32) needs { ffi.Native, std.sys
 }
 
 pub fn on_mouse_up(mut a: app.App) {
+    if a.dragging_sel && editor.pos_eq(a.editor.caret, a.editor.anchor) {
+        a.editor.anchor = editor.clear_anchor(a.editor.caret)
+    }
     a.dragging_sel = false
 }
 

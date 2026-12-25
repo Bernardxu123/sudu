@@ -1106,7 +1106,7 @@ uint32_t sudu_draw_text(uint64_t win, const uint8_t *s, size_t n, float x, float
     IDWriteTextFormat *fmt = it->second;
 
     std::wstring w = utf8_to_wide(s, n);
-    float box_h = std::max(size_pt * 1.8f, 40.0f);
+    float box_h = (size_pt * 1.45f > 28.0f) ? size_pt * 1.45f : 28.0f;
     IDWriteTextLayout *lay = nullptr;
     if (c->dw_fac->CreateTextLayout(w.c_str(), (UINT32)w.size(), fmt, max_w > 0 ? max_w : 100000.0f, box_h, &lay) != S_OK) return 0;
     if (align == 1) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1116,8 +1116,13 @@ uint32_t sudu_draw_text(uint64_t win, const uint8_t *s, size_t n, float x, float
     lay->GetMetrics(&m);
     float ty = y;
     if (vertical_center) {
-        // center the first line visually within font line height
-        ty = y + (size_pt * 1.2f - m.height) * 0.5f;
+        // Center the single line box inside the target height (caller passes y for a 28px header slot or given row)
+        DWRITE_LINE_METRICS lm{};
+        UINT32 got = 0;
+        float lh_actual = m.height > 1.0f ? m.height : size_pt * 1.3f;
+        if (lay->GetLineMetrics(&lm, 1, &got) == S_OK && got > 0 && lm.height > 1.0f) lh_actual = lm.height;
+        float target_box = std::max(size_pt * 1.85f, 26.0f);
+        ty = y + (target_box - lh_actual) * 0.5f;
     }
     D2D1_COLOR_F col = unpack_rgba(rgba);
     c->solid->SetColor(&col);
@@ -1615,4 +1620,12 @@ extern "C" float sudu_client_height(uint64_t win) {
     RECT r; GetClientRect(c->hwnd, &r);
     c->win_h = r.bottom - r.top;
     return (float)c->win_h;
+}
+
+extern "C" void sudu_debug_log(const uint8_t *s, size_t n) {
+    if (!s || !n) return;
+    HANDLE h = CreateFileA("C:\\Users\\Administrator\\AppData\\Local\\Temp\\opencode\\mouse_trace.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD wr = 0; WriteFile(h, s, (DWORD)n, &wr, nullptr); CloseHandle(h);
+    }
 }

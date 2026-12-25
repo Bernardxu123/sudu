@@ -48,34 +48,53 @@ pub fn do_replace_current(mut a: app.App) needs { ffi.Native, std.sys.Env, std.s
 }
 
 pub fn edit_toolbar_click(mut a: app.App, x: f32, y: f32) needs { ffi.Native } {
-    let tb_top = a.win_h - app.STATUS_H - 34.0
-    let lx = x - action.content_origin_x(a)
-    if y < tb_top { return }
-    // Layout matches view.blood draw_edit_toolbar:
-    // Left icons at x offsets: 6 (B), 40 (I), 74 (code), 108 (strike), 150 (undo), 184 (redo), 224 (table)
-    let row_idx = (lx / 34.0).to_i64()
-    if row_idx == 0 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 1u32)); a.last_edit_ns = app.now_ns(); return }
-    if row_idx == 1 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 2u32)); a.last_edit_ns = app.now_ns(); return }
-    if row_idx == 2 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 4u32)); a.last_edit_ns = app.now_ns(); return }
-    if row_idx == 3 { input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, 8u32)); a.last_edit_ns = app.now_ns(); return }
-    if row_idx == 5 { input.apply_edit_pair(mut a, editor.undo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
-    if row_idx == 6 { input.apply_edit_pair(mut a, editor.redo(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
-    if row_idx == 8 { input.apply_edit_pair(mut a, editor.insert_table_block(a.editor, a.doc)); a.last_edit_ns = app.now_ns(); return }
+    let ty = a.win_h - app.STATUS_H - 46.0
+    if y < ty - 2.0 || y > ty + 40.0 { return }
+    let in_table = a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE
+    let bar_w: f32 = if in_table { 720.0 } else { 290.0 }
+    let bx = (a.win_w - bar_w) * 0.5
+    if x < bx - 4.0 || x > bx + bar_w + 4.0 { return }
 
-    // Table-specific ops to the right starting at x offset 270
-    if a.editor.caret.block < a.doc.blocks.len() && a.doc.blocks[a.editor.caret.block].kind == doc.KIND_TABLE {
-        let rel = lx - 270.0
-        if rel >= 0.0 {
-            let ws: Vec<f32> = [46.0, 54.0, 46.0, 46.0, 46.0, 34.0, 34.0, 34.0]
-            let ops = [1u64, 2u64, 3u64, 4u64, 5u64, 7u64, 8u64, 9u64]
-            let acc: f32 = 0.0
-            for si in 0..ws.len() {
-                if rel >= acc && rel < acc + ws[si] {
-                    input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, ops[si]))
-                    a.last_edit_ns = app.now_ns()
-                    return
-                }
-                acc += ws[si]
+    // Group 1: B/I/code/strike slots [bx+8 + i*33 .. +30]
+    for i in 0..4u64 {
+        let sx = bx + 8.0 + i.to_f32() * 33.0
+        if x >= sx - 1.0 && x <= sx + 31.0 {
+            let flags = [1u32, 2u32, 4u32, 8u32]
+            input.apply_edit_pair(mut a, editor.toggle_style(a.editor, a.doc, flags[i]))
+            a.last_edit_ns = app.now_ns()
+            return
+        }
+    }
+    // Group 2: undo / redo / insert table at bx+152 + i*38
+    let g2_ops = [100u64, 101u64, 8u64]
+    for i in 0..3u64 {
+        let sx = bx + 152.0 + i.to_f32() * 38.0
+        if x >= sx - 1.0 && x <= sx + 33.0 {
+            if i == 0u64 { input.apply_edit_pair(mut a, editor.undo(a.editor, a.doc)) }
+            else if i == 1u64 { input.apply_edit_pair(mut a, editor.redo(a.editor, a.doc)) }
+            else { input.apply_edit_pair(mut a, editor.insert_table_block(a.editor, a.doc)) }
+            a.last_edit_ns = app.now_ns()
+            return
+        }
+    }
+    if in_table {
+        // 4 text buttons (+行/-行/+列/-列): ops 1, 3, 4, 5 starting bx+354 step 50
+        let t_ops = [1u64, 3u64, 4u64, 5u64]
+        for li in 0..4u64 {
+            let sx = bx + 354.0 + li.to_f32() * 50.0
+            if x >= sx && x <= sx + 50.0 {
+                input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, t_ops[li]))
+                a.last_edit_ns = app.now_ns()
+                return
+            }
+        }
+        // Align L/C/R icons (ops 7, 8, 9) starting bx+556 step 40
+        for ai in 0..3u64 {
+            let sx = bx + 556.0 + ai.to_f32() * 40.0
+            if x >= sx && x <= sx + 38.0 {
+                input.apply_edit_pair(mut a, editor.table_op(a.editor, a.doc, 7u64 + ai))
+                a.last_edit_ns = app.now_ns()
+                return
             }
         }
     }

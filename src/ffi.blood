@@ -99,6 +99,7 @@ pub extern service Native {
     fn now_ns() -> u64 = "sudu_now_ns"
     fn client_width(win: u64) -> f32 = "sudu_client_width"
     fn client_height(win: u64) -> f32 = "sudu_client_height"
+    fn debug_log(msg: [u8]) = "sudu_debug_log"
     fn file_size_bytes(path: [u8]) -> u64 = "sudu_file_size_bytes"
     fn capture_png(win: u64, path: [u8]) -> u32 = "sudu_capture_window_png"
     fn capture_flush(win: u64) -> u32 = "sudu_capture_flush"
