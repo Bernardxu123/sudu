@@ -132,7 +132,13 @@ pub struct ImageSlot {
 
 pub fn KIND_TABLE_CONST() -> u32 { doc.KIND_TABLE }
 
-pub const LINENUM_W: f32 = 56.0
+pub const LINENUM_W: f32 = 36.0
+
+pub fn linenum_width(a: App) -> f32 {
+    if !a.show_line_numbers { return 0.0 }
+    let base: f32 = if a.doc.lines < 100u64 { 28.0 } else if a.doc.lines < 1000u64 { 36.0 } else if a.doc.lines < 10000u64 { 44.0 } else { 52.0 }
+    base * std.num.max(1.0, a.font_scale)
+}
 
 pub const MIN_CONTENT_W: f32 = 360.0
 
@@ -170,7 +176,7 @@ pub fn content_max_width(a: App, base_width: f32) -> f32 {
 
 pub fn content_width(a: App) -> f32 {
     let side = if a.sidebar_open { SIDEBAR_W } else { 0.0 }
-    let ln = if a.show_line_numbers { LINENUM_W } else { 0.0 }
+    let ln = linenum_width(a)
     let side_pad = if a.width_mode == 2u64 { 20.0 } else if a.win_w < 720.0 { 24.0 } else { CONTENT_SIDE_PAD }
     let avail = a.win_w - side - ln - side_pad * 2.0
     let max_w = content_max_width(a, theme.get(a.theme_idx).width)

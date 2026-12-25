@@ -34,7 +34,7 @@ pub fn close_find(mut a: app.App) {
 
 pub fn content_origin_x(a: app.App) -> f32 {
     let side = if a.sidebar_open { app.SIDEBAR_W } else { 0.0 }
-    let ln = if a.show_line_numbers { app.LINENUM_W } else { 0.0 }
+    let ln = app.linenum_width(a)
     let avail_center = a.win_w - side - ln
     let cw = app.content_width(a)
     side + ln + (avail_center - cw) * 0.5
