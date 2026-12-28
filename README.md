@@ -158,7 +158,6 @@ uv run --with pillow python .\tools\e2e_acceptance.py
 - Focused on lightweight local reading and in-place editing; math formulas, Mermaid, mindmaps, and footnotes are not rendered.
 - Tested on Windows x64 only; macOS and Linux are not targeted.
 - In CommonMark parsing, manually typed non-sequential ordered list numbers (e.g., `1., 2., 10.`) renumber sequentially (`1., 2., 3.`) per spec.
-- Unused FFI binding `probe_image_dims` in `src/ffi.blood:82` still packs `(out_w, out_h)` into a single slice (tracked for a follow-up fix).
 
 ## Third-Party Notices
 
