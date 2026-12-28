@@ -99,6 +99,12 @@ pub fn follow_link(mut a: app.App, link: str) needs { ffi.Native, std.sys.Fs, st
     action.can_leave(mut a, 4u64, full_p)
 }
 
+fn apply_hit_trailing(text: str, off_u8: u64, trailing: f32) -> u64 {
+    let off = std.num.min(off_u8, text.len())
+    if trailing > 0.5 { return editor.next_cluster(text, off) }
+    off
+}
+
 pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi.Native } {
     let origin_x = action.content_origin_x(a)
     let cw = app.content_width(a)
@@ -125,7 +131,9 @@ pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi
             let text_off_y = ly - cg.text_y
             let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
             let off_u8 = ffi.Native.rich_hit_test(cg.layout_h, text_off_x, text_off_y, mut rbuf)
-            return editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_u8.to_u32() }
+            let cell_txt = a.doc.blocks[bi].cells[cg.cell_index].plain
+            let off_adj = apply_hit_trailing(cell_txt, off_u8, rbuf[4])
+            return editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_adj.to_u32() }
         }
         return editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
     }
@@ -139,8 +147,8 @@ pub fn hit_doc_point(mut a: app.App, wx: f32, wy: f32) -> editor.Pos needs { ffi
         let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
         let off_u8 = ffi.Native.rich_hit_test(bl.rich, local_x - text_x_local, ly - text_y_local, mut rbuf)
         let clean = a.doc.blocks[bi].plain
-        let clamped = if off_u8 > clean.len() { clean.len() } else { off_u8 }
-        return editor.Pos { block: bi, cell: 0u32, offset: clamped.to_u32() }
+        let adj = apply_hit_trailing(clean, off_u8, rbuf[4])
+        return editor.Pos { block: bi, cell: 0u32, offset: adj.to_u32() }
     }
     editor.Pos { block: bi, cell: 0u32, offset: 0u32 }
 }
@@ -313,7 +321,9 @@ pub fn on_mouse_down(mut a: app.App, button: u32, x: f32, y: f32, mods: u32, dbl
             let text_off_y = ly - cg.text_y
             let rbuf: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
             let off_u8 = ffi.Native.rich_hit_test(cg.layout_h, text_off_x, text_off_y, mut rbuf)
-            let pos = editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_u8.to_u32() }
+            let cell_txt = b.cells[cg.cell_index].plain
+            let off_adj = apply_hit_trailing(cell_txt, off_u8, rbuf[4])
+            let pos = editor.Pos { block: bi, cell: cg.cell_index.to_u32(), offset: off_adj.to_u32() }
             if a.editing {
                 if shift { a.editor.anchor = if a.editor.anchor.offset == u32.MAX { a.editor.caret } else { a.editor.anchor } }
                 else { a.editor.anchor = pos }
