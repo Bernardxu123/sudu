@@ -2,13 +2,13 @@
 
 <img src="assets/icon-256.png" width="96" alt="素读图标">
 
-# 素读 Sudu · Blood Edition (v1.3.0)
+# 素读 Sudu · Blood Edition (v1.3.1)
 
 **让打开 Markdown、TXT 与 YAML，像翻开一页安静的纸。**
 
-纯 **Blood** 主程序 + 极薄 C++ 原生层（Win32 / D3D11 / Direct2D / DirectWrite）· 无 Electron · 无 WebView · **单文件 1.55 MB**
+纯 **Blood** 主程序 + 极薄 C++ 原生层（Win32 / D3D11 / Direct2D / DirectWrite）· 无 Electron · 无 WebView · **单文件 1.56 MB**
 
-[English](./README.md) · **中文** · [v1.3.0 更新](#v130-更新) · [版本对比](#blood-vs-rust-实测对比) · [界面展示](#界面展示) · [快捷键](#快捷键) · [构建与验证](#构建与验证)
+[English](./README.md) · **中文** · [v1.3.1 更新](#v131-更新) · [版本对比](#blood-vs-rust-实测对比) · [界面展示](#界面展示) · [快捷键](#快捷键) · [构建与验证](#构建与验证) · [致谢贡献者](#致谢贡献者)
 
 </div>
 
@@ -16,43 +16,43 @@
 
 ## 为什么升级到 Blood 版
 
-原版 Rust + iced (`v0.3.4`) 已经把阅读体验打磨得很克制，但在安装包体积、GPU 内存占用、多编码兼容和超大复杂文档解析上仍有明显包袱。**素读 v1.3.0** 使用 **Blood 0.0.22** 重写全部业务与界面逻辑，底层直连 Windows 原生 **D3D11 / Direct2D / DirectWrite** 与 **MD4C**，把体积压到 **1.55 MB**，同时补齐 TXT/YAML 兼容、多编码自动识别、连续内容行号、行内代码胶囊底色、可拖动宽表滚动、中英双语和连续磁吸页面宽度控制。
+原版 Rust + iced (`v0.3.4`) 已经把阅读体验打磨得很克制，但在安装包体积、GPU 内存占用、多编码兼容和超大复杂文档解析上仍有明显包袱。**素读** 使用 **Blood** 重写全部业务与界面逻辑，底层直连 Windows 原生 **D3D11 / Direct2D / DirectWrite** 与 **MD4C**，把体积保持在 **1.56 MB** 左右，同时补齐 TXT/YAML 兼容、多编码自动识别、连续内容行号、行内代码胶囊底色、可拖动宽表滚动、中英双语和连续磁吸页面宽度控制。
 
-> Blood 重写版现已作为 **`main`** 主线分支。原版 Rust（`v0.3.4`）源码与发布包完整保留在 [`v0.3.4` 标签与发布页](https://github.com/Bernardxu123/sudu/releases/tag/v0.3.4)（以及历史 `v0.1.0`–`v0.3.4` 标签）。
+> Blood 重写版为 **`main`** 主线分支。原版 Rust（`v0.3.4`）源码与发布包完整保留在 [`v0.3.4` 标签与发布页](https://github.com/Bernardxu123/sudu/releases/tag/v0.3.4)（以及历史 `v0.1.0`–`v0.3.4` 标签）。
 
-## v1.3.0 更新
+## v1.3.1 更新
 
-- **页面宽度：连体分段槽 + 无级磁吸滑块 + 自动档**：把旧三档开关升级为 **连体分段轨道（`窄 640 / 标准 760 / 较宽 920 / 全宽 1120 / 自动`）搭配连续 520–1120 px 磁吸滑块**。靠近档位 ±24 px 自动吸附，**拖动期间正文实时重排**，松手写入会话；旧会话 `width_mode` 自动迁移。
-- **设置下拉面板重构（`340×516`）**：
-  - 顶部新增 **3 格快捷视图栏**（`大纲` / `行号` / `编辑`），激活态带强调色描边与右上角圆点指示。
-  - **字号合体步进胶囊**（`− | 100% | +`）。
-  - 分组细线与右对齐快捷键提示（`Alt+Shift+L`）。
-  - 标题右侧新增可点击 **`v1.3.0` 版本胶囊** 直达「关于」，关于对话框标题旁同步显示 `v1.3.0`。
-- **行内代码圆角底色胶囊**：正文、引用、列表、任务项与表格单元格内的行内代码现带主题适配的柔和圆角底色（深色系使用不透明混色，纯黑主题同样清晰），不改变任何光标/选区字节偏移；围栏代码块保持清爽无胶囊。
-- **连续内容行号与精确基线对齐**：纸面轻量行号从 1 连续编号（标题/段落/列表各占一行号，代码逐逻辑行，表格逐行），编辑态当前目标高亮。无序圆点、有序序号（`1.`–`9.` 与 `10.` 右缘垂直对齐）、任务复选框、编辑 `#` 提示和左侧行号全部严格对齐 DirectWrite 首行基线（`rich_first_baseline` / `draw_text_baseline`）。
-- **宽表横向拖动与合并单元格修正**：
-  - 横向滚动条支持**点击轨道跳转与拖动滑块**（常态 6 px / 悬停拖动 8 px，五套主题含纯黑 OLED 均清晰可见），搭配左右溢出渐隐提示、**中键拖移**、原生 **`WM_MOUSEHWHEEL`**（触控板双指横滑 / 倾斜滚轮）与 `Shift + 滚轮`。
-  - 表格点击、选区和编辑光标全部接入真实 `scroll_x`，恢复数据行悬停高亮。
-  - HTML `<table>` 改按单元格绘制底边，彻底消除 `rowspan` 横线穿字与 `colspan` 竖线穿字。
-  - 表格与正文同字号、紧凑留白、完整细网格 + 6 px 圆角外框，并放宽长表头为 2 行折行以尽量单屏完整呈现。
-- **排版与编辑稳定性修复**：
-  - 修复主题行高倍数未生效问题（阅读 1.80–1.88，富文本编辑 ≤1.55，标题阶梯 `1.56/1.38/1.25/1.15/1.08/1.03`、`1.32×` 行高，代码 `1.35×`）。
-  - 修复 `src/doc.blood` 裁剪 `raw_start` 导致编辑保存标题/引用/列表/任务项时前缀翻倍（`# #`、`> >`、`  -   -`、`1. 1.`、`[x] [x]`）的缺陷。
-  - 修复列表内链接/选区命中的双重 `list_marker_offset` 及漏减 `block_y` 问题。
-  - 结构编辑保留未改动块的唯一 ID，并移除滑块静止按住时的 8 ms 空转重绘。
+本次为社区 Bug 修复维护版 —— 衷心感谢 [`@t5k6`](https://github.com/t5k6) 与 [`@DiegoCraft26`](https://github.com/DiegoCraft26) 贡献的全部三个修复！
+
+- **点击任务栏图标可最小化无边框窗口**（[PR #1](https://github.com/Bernardxu123/sudu/pull/1)，[`@t5k6`](https://github.com/t5k6)）：在 `native/render.cpp` 中为 `WS_POPUP` 窗口样式补充 `WS_MINIMIZEBOX | WS_SYSMENU`，保持无边框外观不变，同时让任务栏点击可正常最小化/还原。右键自定义标题栏（`HTCAPTION`）可弹出系统菜单（`Alt+Space` 当前仍被 `WM_SYSKEYDOWN`/`WM_SYSCHAR` 拦截，且未添加 `WS_MAXIMIZEBOX`）。
+- **鼠标拖选可包含行末最后一个字符**（[PR #3](https://github.com/Bernardxu123/sudu/pull/3)，[`@t5k6`](https://github.com/t5k6)）：在 `src/mouse.blood` 中新增 `apply_hit_trailing`，正文与表格单元格命中测试响应 DirectWrite 的 trailing-half 标志并用 `editor.next_cluster` 后移一个字素簇，修复行尾拖选少选一字的问题（`find_link_at_point` 保持不变）。
+- **修正 `rich_line_info` FFI 指针传参**（[PR #2](https://github.com/Bernardxu123/sudu/pull/2)，[`@DiegoCraft26`](https://github.com/DiegoCraft26)）：在 `src/ffi.blood` 中为 `out_rect`、`out_se` 加上 `@ptr`，严格匹配 `sudu_rich_line_info` 的 4 参数 C 签名，消除此前 `out_rect.len` 会被误作 `out_start_end_u8` 指针写入的潜伏崩溃（当前仓库无调用点）。
+- **使用 Blood `0.0.24` 构建**：同步应用内版本号、`manifest.xml` 与 `app.rc` 至 `1.3.1`。
+
+<details>
+<summary>历史版本亮点（v1.3.0）</summary>
+
+- **页面宽度：连体分段槽 + 无级磁吸滑块 + 自动档**：**连体分段轨道（`窄 640 / 标准 760 / 较宽 920 / 全宽 1120 / 自动`）搭配连续 520–1120 px 磁吸滑块**，靠近档位 ±24 px 自动吸附，**拖动期间正文实时重排**，松手写入会话；旧会话 `width_mode` 自动迁移。
+- **设置下拉面板重构（`340×516`）**：顶部 **3 格快捷视图栏**（`大纲` / `行号` / `编辑`）、**字号合体步进胶囊**（`− | 100% | +`）、分组细线与右对齐快捷键提示（`Alt+Shift+L`）、可点击版本胶囊直达「关于」。
+- **行内代码圆角底色胶囊**：正文、引用、列表、任务项与表格单元格内的行内代码带主题适配的柔和圆角底色，不改变光标/选区偏移；围栏代码块保持清爽无胶囊。
+- **连续内容行号与精确基线对齐**：纸面轻量行号从 1 连续编号，无序圆点、有序序号、任务复选框、编辑 `#` 提示和左侧行号全部严格对齐 DirectWrite 首行基线（`rich_first_baseline` / `draw_text_baseline`）。
+- **宽表横向拖动与合并单元格修正**：支持点击轨道跳转与拖动滑块、左右溢出渐隐提示、中键拖移、原生 `WM_MOUSEHWHEEL`、`Shift + 滚轮`、`scroll_x` 精确命中、数据行悬停高亮、2 行表头折行以及按单元格绘制的 HTML `<table>` 边框。
+- **排版与编辑稳定性修复**：修复主题行高倍数（阅读 1.80–1.88，富文本编辑 ≤1.55，标题 `1.32×`，代码 `1.35×`）、修复 `raw_start` 保存时前缀翻倍、修复列表命中双重 `list_marker_offset` 及漏减 `block_y`、保留未改动块唯一 ID，并移除滑块静止按住时的 8 ms 空转重绘。
+
+</details>
 
 ## Blood vs Rust 实测对比
 
 以下性能与内存数据均为**同一台 Windows x64 机器**实测（`SUDU_NO_SESSION=1`；Blood 使用 `SUDU_BENCH=1` 三次取中位数，Rust 使用 `SUDU_PROFILE=1` 文件重定向输出避免管道阻塞；内存为启动加载完成稳定后的 `WorkingSet` / `PrivateMemory`）。
 
-> **基准口径说明**：性能耗时与内存数据采集自 `v1.2.0` 构建，尚未在 `v1.3.0` 上重新跑分；可执行文件体积与源码行数已按 `v1.3.0` 实测更新。
+> **基准口径说明**：性能耗时与内存数据采集自 `v1.2.0` 构建，尚未在 `v1.3.1` 上重新跑分；可执行文件体积与源码行数已按 `v1.3.1` 实测更新。
 
 ### 1. 基础指标与常规文档（`sample.md`，4,201 字节 / 47 块 / 11 标题 / 1 表格）
 
 | 指标 | Rust wgpu (`v0.3.4`) | Rust tiny-skia (`v0.3.4`) | **Blood Edition** | Blood vs Rust wgpu |
 | :--- | ---: | ---: | ---: | :--- |
-| 可执行文件体积（`v1.3.0`） | 12.13 MB (`12,717,056 B`) | 7.51 MB (`7,869,952 B`) | **1.55 MB (`1,629,696 B`)** | **小 87.2%** |
-| 源码规模（`v1.3.0`，含空行，不含 `vendor/` 与图标数组） | 17,549 行 `.rs`（18 文件） | 同左 | **9,069 行 `.blood` + 4,521 行 C/C++**（共 13,590 行） | **少 22.6%** |
+| 可执行文件体积（`v1.3.1`） | 12.13 MB (`12,717,056 B`) | 7.51 MB (`7,869,952 B`) | **1.56 MB (`1,634,816 B`)** | **小 87.1%** |
+| 源码规模（`v1.3.1`，含空行，不含 `vendor/` 与图标数组） | 17,549 行 `.rs`（18 文件） | 同左 | **9,079 行 `.blood` + 4,523 行 C/C++**（共 13,602 行） | **少 22.5%** |
 | 冷启动首帧 TTFF（`v1.2.0`） | 339.4 ms | 124.1 ms（纯软渲） | **237.4 ms**（233.6–245.4 ms） | **快 30.1%** |
 | 文档解析 `doc.parse`（`v1.2.0`） | 0.26 ms | 0.80 ms | **0.38 ms**（0.28–0.78 ms） | 同量级（<1 ms） |
 | 内存 WS / Private（`v1.2.0`） | 163.9 / 195.2 MB | 29.3 / 28.3 MB | **57.5 / 61.1 MB** | **WS 省 64.9% / Priv 省 68.7%** |
@@ -70,7 +70,7 @@
 
 ### 3. 功能与工程维度对比
 
-| 能力维度 | Rust 版 (`v0.3.4`) | **Blood Edition (`v1.3.0`)** |
+| 能力维度 | Rust 版 (`v0.3.4`) | **Blood Edition (`v1.3.1`)** |
 | :--- | :--- | :--- |
 | 渲染管线 | iced + wgpu (Vulkan) / tiny-skia | **原生 D3D11 + Direct2D + DirectWrite**（MiSans / Segoe UI） |
 | 文本编码 | UTF-8 | **UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK & GB18030 自动识别** |
@@ -80,7 +80,7 @@
 | 界面语言 | 仅中文 | **中英双语一键切换**（设置面板 / `Alt+Shift+L`），默认跟随系统语言 |
 | 页面宽度 | 固定三档 | **连体槽（`640/760/920/1120/自动`）+ 520–1120 px 磁吸滑块（拖动实时重排）** |
 | 表格体验 | 基础 GFM + HTML | **同正文字号细网格、无 `rowspan`/`colspan` 穿线、悬停行高亮、可拖滚动条 + 横向滚轮 + 中键拖移 + `scroll_x` 命中** |
-| 窗口缩放 | 重绘依赖 winit/wgpu | **`DXGI_SCALING_NONE` + 非阻塞边框拖拽缩放**，实时重排无拉伸形变 |
+| 窗口缩放与任务栏 | 重绘依赖 winit/wgpu | **`DXGI_SCALING_NONE` + 非阻塞边框拖拽缩放**，点击任务栏图标可最小化/还原（`WS_MINIMIZEBOX` + `WS_SYSMENU`） |
 | 大纲侧边栏 | 单行裁切 | **多行自动换行、动态行高、独立滚轮滚动与滚动条** |
 | 主题与动效 | 5 套主题 | **5 套主题（白/纸/夜/米黄/纯黑 OLED）+ 180ms sRGB 过渡 + 弹簧滚动**；`340×516` 弹层 |
 | 图片支持 | 占位卡（不联网） | **本地 WIC/WebP/SVG + HTTPS WinHTTP 异步下载与磁盘缓存（支持离线模式）** |
@@ -132,16 +132,16 @@
 
 ## 下载与使用
 
-前往 [GitHub Releases](https://github.com/Bernardxu123/sudu/releases/latest) 下载 `v1.3.0`：
-- `sudu.exe`（1.55 MB / `1,629,696` 字节）：单文件绿色便携版，无外部 DLL 依赖。
-- `sudu-blood-1.3.0-windows-x64.zip`：完整便携包（含 `sudu.exe`、中英文说明、干净样例文档与第三方许可）。
+前往 [GitHub Releases](https://github.com/Bernardxu123/sudu/releases/latest) 下载 `v1.3.1`：
+- `sudu.exe`（1.56 MB / `1,634,816` 字节）：单文件绿色便携版，无外部 DLL 依赖。
+- `sudu-blood-1.3.1-windows-x64.zip`：完整便携包（含 `sudu.exe`、中英文说明、干净样例文档与第三方许可）。
 - `SHA256SUMS.txt`：SHA-256 校验文件。
 
 支持 Windows 10/11 x64。未做商业代码签名，首次运行如遇 SmartScreen 提示，点「更多信息」→「仍要运行」。
 
 ## 构建与验证
 
-依赖：Windows 10/11、PowerShell 7、LLVM Clang 16+、MSVC C++ Build Tools、Windows SDK、Blood 0.0.22。
+依赖：Windows 10/11、PowerShell 7、LLVM Clang 16+、MSVC C++ Build Tools、Windows SDK、Blood 0.0.24。
 
 ```powershell
 $env:BLOOD_CC = "C:\Program Files\LLVM\bin\clang.exe"
@@ -149,7 +149,7 @@ blood check
 blood lint
 blood test --all-reaching
 
-pwsh -NoProfile -File .\build.ps1
+pwsh -NoProfile -File .\build.ps1 -SkipClean
 uv run --with pillow python .\tools\e2e_acceptance.py
 ```
 
@@ -158,7 +158,52 @@ uv run --with pillow python .\tools\e2e_acceptance.py
 - 专注于轻量本地读写与所见即所得编辑，数学公式、Mermaid、导图与脚注暂未支持。
 - 仅在 Windows x64 实测；macOS / Linux 未适配。
 - 按 CommonMark 规范，手写不连续有序列表序号（如 `1.`、`2.`、`10.`）在渲染时会按序重排为 `1.`、`2.`、`3.`。
+- `src/ffi.blood:82` 中尚无调用点的 `probe_image_dims` 仍将 `(out_w, out_h)` 合并为一个切片传参，已记录待后续修复。
 
 ## 许可与致谢
 
 第三方开源组件见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)：[MD4C](https://github.com/mity/md4c) (MIT)、[libwebp](https://github.com/webmproject/libwebp) (BSD-3-Clause)、[NanoSVG](https://github.com/memononen/nanosvg) (zlib)、[Solar Icons](https://solar-icons.dev/) (CC BY 4.0)。
+
+---
+
+## 致谢贡献者
+
+<div align="center">
+
+感谢每一位提交 PR 与反馈、让素读变得更稳、更顺手的贡献者。
+
+<table>
+  <tr>
+    <td align="center" width="240">
+      <a href="https://github.com/t5k6">
+        <img src="https://avatars.githubusercontent.com/u/12563212?v=4&s=128" width="64" height="64" alt="t5k6">
+        <br>
+        <strong>@t5k6</strong>
+      </a>
+      <br>
+      <sub>Maeglin</sub>
+      <br>
+      <sub>
+        <a href="https://github.com/Bernardxu123/sudu/pull/1">#1 任务栏最小化</a> ·
+        <a href="https://github.com/Bernardxu123/sudu/pull/3">#3 拖选末字修复</a>
+      </sub>
+    </td>
+    <td align="center" width="240">
+      <a href="https://github.com/DiegoCraft26">
+        <img src="https://avatars.githubusercontent.com/u/92272351?v=4&s=128" width="64" height="64" alt="DiegoCraft26">
+        <br>
+        <strong>@DiegoCraft26</strong>
+      </a>
+      <br>
+      <sub>Diego Alejandro Moreno</sub>
+      <br>
+      <sub>
+        <a href="https://github.com/Bernardxu123/sudu/pull/2">#2 <code>rich_line_info</code> FFI</a>
+      </sub>
+    </td>
+  </tr>
+</table>
+
+<sub>发现问题或有改进想法？欢迎随时提交 PR 或 Issue。</sub>
+
+</div>
