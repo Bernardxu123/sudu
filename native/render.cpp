@@ -761,8 +761,6 @@ uint64_t sudu_open_window(double w, double h, double x, double y, uint64_t maxim
     wc.lpszClassName = L"SuduBloodWindow";
     RegisterClassExW(&wc);
 
-    // WS_MINIMIZEBOX (+ required WS_SYSMENU) lets the taskbar button minimize the
-    // window on click; without it Explorer ignores the click on a WS_POPUP window.
     DWORD style = WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU;
     DWORD exstyle = WS_EX_APPWINDOW;
     HINSTANCE hInst = GetModuleHandleW(nullptr);
