@@ -158,7 +158,6 @@ uv run --with pillow python .\tools\e2e_acceptance.py
 - 专注于轻量本地读写与所见即所得编辑，数学公式、Mermaid、导图与脚注暂未支持。
 - 仅在 Windows x64 实测；macOS / Linux 未适配。
 - 按 CommonMark 规范，手写不连续有序列表序号（如 `1.`、`2.`、`10.`）在渲染时会按序重排为 `1.`、`2.`、`3.`。
-- `src/ffi.blood:82` 中尚无调用点的 `probe_image_dims` 仍将 `(out_w, out_h)` 合并为一个切片传参，已记录待后续修复。
 
 ## 许可与致谢
 

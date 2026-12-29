@@ -79,7 +79,7 @@ pub extern service Native {
     fn load_font_file(path: [u8]) -> u32 = "sudu_load_font_file"
     fn set_preferred_fonts(body: [u8], mono: [u8]) = "sudu_set_preferred_fonts"
 
-    fn probe_image_dims(path: [u8], mut out_wh: [u32]) -> u32 = "sudu_probe_image_dims"
+    fn probe_image_dims(path: [u8], @ptr mut out_w: [u32], @ptr mut out_h: [u32]) -> u32 = "sudu_probe_image_dims"
     fn image_request(win: u64, task_id: u64, src: [u8], base_dir: [u8], target_w: u32) -> u64 = "sudu_image_request"
     fn take_decoded_image(win: u64, task_id: u64, mut out_dims: [f32]) -> u64 = "sudu_take_decoded_image"
     fn draw_image(win: u64, img: u64, x: f32, y: f32, w: f32, h: f32, alpha: f32) = "sudu_draw_image"
