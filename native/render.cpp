@@ -394,6 +394,20 @@ static ID2D1PathGeometry* get_icon_geometry(WindowCtx *c, uint32_t id) {
     return geo;
 }
 
+static LPCWSTR resize_cursor_for_hit(int hit) {
+    switch (hit) {
+        case HTLEFT:
+        case HTRIGHT: return IDC_SIZEWE;
+        case HTTOP:
+        case HTBOTTOM: return IDC_SIZENS;
+        case HTTOPLEFT:
+        case HTBOTTOMRIGHT: return IDC_SIZENWSE;
+        case HTTOPRIGHT:
+        case HTBOTTOMLEFT: return IDC_SIZENESW;
+        default: return nullptr;
+    }
+}
+
 // ---------------- Window procedure ----------------
 static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     WindowCtx *c = (WindowCtx*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -497,6 +511,16 @@ static LRESULT CALLBACK SuduWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!left_ui && !right_ui) return HTCAPTION;
             }
             return HTCLIENT;
+        }
+        case WM_SETCURSOR: {
+            if ((HWND)wp == hwnd && !IsZoomed(hwnd)) {
+                int hit = c->custom_resizing ? c->resize_hit : LOWORD(lp);
+                if (LPCWSTR cur = resize_cursor_for_hit(hit)) {
+                    SetCursor(LoadCursorW(nullptr, cur));
+                    return TRUE;
+                }
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
         case WM_NCLBUTTONDOWN: {
             if (wp >= HTLEFT && wp <= HTBOTTOMRIGHT && !IsZoomed(hwnd)) {
