@@ -197,7 +197,8 @@ Thank you to everyone who helped make Sudu calmer, sharper, and more reliable.
       <sub>Diego Alejandro Moreno</sub>
       <br>
       <sub>
-        <a href="https://github.com/Bernardxu123/sudu/pull/2">#2 <code>rich_line_info</code> FFI</a>
+        <a href="https://github.com/Bernardxu123/sudu/pull/2">#2 <code>rich_line_info</code> FFI</a> ·
+        <a href="https://github.com/Bernardxu123/sudu/pull/4">#4 <code>probe_image_dims</code> FFI</a>
       </sub>
     </td>
   </tr>
