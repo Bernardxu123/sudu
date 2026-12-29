@@ -2,13 +2,13 @@
 
 <img src="assets/icon-256.png" width="96" alt="Sudu icon">
 
-# Sudu · Blood Edition (v1.3.1)
+# Sudu · Blood Edition (v1.3.2)
 
 **Open Markdown, TXT, and YAML like turning a quiet page.**
 
-Pure **Blood** application logic + thin C++ native layer (Win32 / D3D11 / Direct2D / DirectWrite) · No Electron · No WebView · **1.56 MB single binary**
+Pure **Blood** application logic + thin C++ native layer (Win32 / D3D11 / Direct2D / DirectWrite) · No Electron · No WebView · **1.58 MB single binary**
 
-**English** · [中文](./README_ZH.md) · [What's New](#whats-new-in-v131) · [Benchmarks](#blood-vs-rust-benchmarks) · [Screenshots](#screenshots) · [Shortcuts](#shortcuts) · [Build](#build--verify) · [Contributors](#contributors)
+**English** · [中文](./README_ZH.md) · [What's New](#whats-new-in-v132) · [Benchmarks](#blood-vs-rust-benchmarks) · [Screenshots](#screenshots) · [Shortcuts](#shortcuts) · [Build](#build--verify) · [Contributors](#contributors)
 
 </div>
 
@@ -16,11 +16,18 @@ Pure **Blood** application logic + thin C++ native layer (Win32 / D3D11 / Direct
 
 ## Why the Blood Rewrite
 
-The earlier Rust + iced (`v0.3.4`) edition established Sudu's calm reading aesthetic, while carrying heavier binary size, GPU memory footprint, UTF-8-only loading, and slow parsing on table-heavy large files. **Sudu** rewrites the application and UI logic in **Blood** atop native **D3D11 / Direct2D / DirectWrite** and **MD4C**, keeping the executable around **1.56 MB** while adding TXT/YAML support, automatic multi-encoding detection, continuous WYSIWYG line numbers, inline code pills, draggable wide tables, bilingual Chinese/English UI, and continuous magnetic page-width control.
+The earlier Rust + iced (`v0.3.4`) edition established Sudu's calm reading aesthetic, while carrying heavier binary size, GPU memory footprint, UTF-8-only loading, and slow parsing on table-heavy large files. **Sudu** rewrites the application and UI logic in **Blood** atop native **D3D11 / Direct2D / DirectWrite** and **MD4C**, keeping the executable around **1.58 MB** while adding TXT/YAML support, automatic multi-encoding detection, continuous WYSIWYG line numbers, inline code pills, draggable wide tables, bilingual Chinese/English UI, and continuous magnetic page-width control.
 
 > The Blood rewrite is the **`main`** branch. The legacy Rust (`v0.3.4`) source and binaries remain preserved under the [`v0.3.4` tag and release](https://github.com/Bernardxu123/sudu/releases/tag/v0.3.4) (and tags `v0.1.0`–`v0.3.4`).
 
-## What's New in v1.3.1
+## What's New in v1.3.2
+
+- **Restore resize cursor hints on borderless window edges**: Adding `WS_SYSMENU` without `WS_THICKFRAME` in `v1.3.1` (PR #1) caused Windows `DefWindowProcW(WM_SETCURSOR)` to fall back to `IDC_ARROW` on all resize borders/corners even though edge resizing still worked. `SuduWndProc` in `native/render.cpp` now handles `WM_SETCURSOR` explicitly via `resize_cursor_for_hit` so all 8 border/corner directions show `IDC_SIZEWE` / `IDC_SIZENS` / `IDC_SIZENWSE` / `IDC_SIZENESW` on hover and throughout `custom_resizing` drags, without modifying window styles or taskbar minimize behavior.
+- **Fix `probe_image_dims` FFI pointer passing** ([PR #4](https://github.com/Bernardxu123/sudu/pull/4) by [`@DiegoCraft26`](https://github.com/DiegoCraft26)): Marked `out_w` and `out_h` as `@ptr` in `src/ffi.blood` to match `sudu_probe_image_dims`'s 4-parameter C signature in `native/sudu_native.h:203` and `native/io_assets.cpp:504` (currently unused), resolving the tracked known limit from `v1.3.1`.
+- **Built with Blood `0.0.26`**: Synced version metadata to `1.3.2` across app code, manifest, and RC resources.
+
+<details>
+<summary>Previous release highlights (v1.3.1)</summary>
 
 A focused community bug-fix release — thank you to [`@t5k6`](https://github.com/t5k6) and [`@DiegoCraft26`](https://github.com/DiegoCraft26) for contributing all three fixes!
 
@@ -28,6 +35,8 @@ A focused community bug-fix release — thank you to [`@t5k6`](https://github.co
 - **Include the last character when drag-selecting text** ([PR #3](https://github.com/Bernardxu123/sudu/pull/3) by [`@t5k6`](https://github.com/t5k6)): Added `apply_hit_trailing` in `src/mouse.blood` so body and table-cell hit-testing respects DirectWrite's trailing-half flag via `editor.next_cluster`, fixing off-by-one selection endpoints at line ends (while keeping `find_link_at_point` unchanged).
 - **Fix `rich_line_info` FFI pointer passing** ([PR #2](https://github.com/Bernardxu123/sudu/pull/2) by [`@DiegoCraft26`](https://github.com/DiegoCraft26)): Marked `out_rect` and `out_se` as `@ptr` in `src/ffi.blood` to match `sudu_rich_line_info`'s 4-parameter C signature, eliminating a latent crash where `out_rect.len` would be passed as the `out_start_end_u8` pointer (currently unused).
 - **Built with Blood `0.0.24`**: Synced version metadata to `1.3.1` across app code, manifest, and RC resources.
+
+</details>
 
 <details>
 <summary>Previous release highlights (v1.3.0)</summary>
@@ -45,14 +54,14 @@ A focused community bug-fix release — thank you to [`@t5k6`](https://github.co
 
 All measurements below were captured on the **same Windows x64 machine** (`SUDU_NO_SESSION=1`; Blood used `SUDU_BENCH=1` over 3 runs, median reported; Rust used `SUDU_PROFILE=1` redirected to a file to avoid pipe blocking; memory is `WorkingSet` / `PrivateMemory` once loaded and settled).
 
-> **Benchmark scope**: Performance timings and memory numbers below were measured on the `v1.2.0` build and have not been re-run on `v1.3.1`. Binary size and LOC are updated for `v1.3.1`.
+> **Benchmark scope**: Performance timings and memory numbers below were measured on the `v1.2.0` build and have not been re-run on `v1.3.2`. Binary size and LOC are updated for `v1.3.2`.
 
 ### 1. Baseline & Standard Document (`sample.md`, 4,201 bytes / 47 blocks / 11 headings / 1 table)
 
 | Metric | Rust wgpu (`v0.3.4`) | Rust tiny-skia (`v0.3.4`) | **Blood Edition** | Blood vs Rust wgpu |
 | :--- | ---: | ---: | ---: | :--- |
-| Binary size (`v1.3.1`) | 12.13 MB (`12,717,056 B`) | 7.51 MB (`7,869,952 B`) | **1.56 MB (`1,634,816 B`)** | **−87.1%** |
-| Source LOC (`v1.3.1`, incl. blanks, excl. `vendor/` & icon paths) | 17,549 `.rs` (18 files) | same | **9,079 `.blood` + 4,523 C/C++** (13,602 total) | **−22.5%** |
+| Binary size (`v1.3.2`) | 12.13 MB (`12,717,056 B`) | 7.51 MB (`7,869,952 B`) | **1.58 MB (`1,656,832 B`)** | **−87.0%** |
+| Source LOC (`v1.3.2`, incl. blanks, excl. `vendor/` & icon paths) | 17,549 `.rs` (18 files) | same | **9,079 `.blood` + 4,545 C/C++** (13,624 total) | **−22.4%** |
 | Cold-start TTFF (`v1.2.0`) | 339.4 ms | 124.1 ms (CPU software) | **237.4 ms** (233.6–245.4 ms) | **30.1% faster** |
 | Document parse `doc.parse` (`v1.2.0`) | 0.26 ms | 0.80 ms | **0.38 ms** (0.28–0.78 ms) | Sub-millisecond |
 | Memory WS / Private (`v1.2.0`) | 163.9 / 195.2 MB | 29.3 / 28.3 MB | **57.5 / 61.1 MB** | **−64.9% WS / −68.7% Priv** |
@@ -70,7 +79,7 @@ All measurements below were captured on the **same Windows x64 machine** (`SUDU_
 
 ### 3. Feature & Engineering Comparison
 
-| Area | Rust Edition (`v0.3.4`) | **Blood Edition (`v1.3.1`)** |
+| Area | Rust Edition (`v0.3.4`) | **Blood Edition (`v1.3.2`)** |
 | :--- | :--- | :--- |
 | Rendering backend | iced + wgpu (Vulkan) / tiny-skia | **Native D3D11 + Direct2D + DirectWrite** (MiSans / Segoe UI) |
 | Text encodings | UTF-8 | **Auto-detect UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK & GB18030** |
@@ -80,7 +89,7 @@ All measurements below were captured on the **same Windows x64 machine** (`SUDU_
 | UI language | Chinese only | **Live Chinese / English toggle** (settings / `Alt+Shift+L`), follows system locale by default |
 | Page width | Fixed 3 steps | **Unified rail (`640 / 760 / 920 / 1120 / Auto`) + continuous 520–1120 px magnetic slider with live reflow** |
 | Tables | Basic GFM + HTML | **Body-size hairline grid, clean `rowspan`/`colspan` borders, hover row highlight, draggable scrollbar + `WM_MOUSEHWHEEL` + middle-drag pan + `scroll_x`-aware hit-testing** |
-| Window resize & taskbar | Dependent on winit/wgpu loop | **`DXGI_SCALING_NONE` + non-blocking border drag-resize**, taskbar click minimize/restore (`WS_MINIMIZEBOX` + `WS_SYSMENU`) |
+| Window resize & taskbar | Dependent on winit/wgpu loop | **`DXGI_SCALING_NONE` + non-blocking border drag-resize with explicit `WM_SETCURSOR`**, taskbar click minimize/restore (`WS_MINIMIZEBOX` + `WS_SYSMENU`) |
 | Outline sidebar | Single-line truncation | **Multi-line wrapping, dynamic row heights, wheel scrolling & scrollbar** |
 | Themes & motion | 5 themes | **5 themes (White / Paper / Night / Warm / Pure Black OLED) + 180 ms sRGB crossfade + spring scroll**; `340×516` popover |
 | Images | Placeholder only (offline) | **Local WIC/WebP/SVG + async WinHTTP HTTPS download & disk cache (offline toggle)** |
@@ -132,16 +141,16 @@ Format-specific modes:
 
 ## Download
 
-Grab `v1.3.1` from [GitHub Releases](https://github.com/Bernardxu123/sudu/releases/latest):
-- `sudu.exe` (1.56 MB / `1,634,816` bytes): standalone portable executable with zero external DLL dependencies.
-- `sudu-blood-1.3.1-windows-x64.zip`: full portable archive (`sudu.exe`, bilingual READMEs, clean sample docs, third-party notices).
+Grab `v1.3.2` from [GitHub Releases](https://github.com/Bernardxu123/sudu/releases/latest):
+- `sudu.exe` (1.58 MB / `1,656,832` bytes): standalone portable executable with zero external DLL dependencies.
+- `sudu-blood-1.3.2-windows-x64.zip`: full portable archive (`sudu.exe`, bilingual READMEs, clean sample docs, third-party notices).
 - `SHA256SUMS.txt`: SHA-256 checksums.
 
 Targets Windows 10/11 x64. Binaries are unsigned; if SmartScreen prompts on first launch, choose *More info* → *Run anyway*.
 
 ## Build & Verify
 
-Requires Windows 10/11, PowerShell 7, LLVM Clang 16+, MSVC C++ Build Tools, Windows SDK, and Blood 0.0.24.
+Requires Windows 10/11, PowerShell 7, LLVM Clang 16+, MSVC C++ Build Tools, Windows SDK, and Blood 0.0.26.
 
 ```powershell
 $env:BLOOD_CC = "C:\Program Files\LLVM\bin\clang.exe"

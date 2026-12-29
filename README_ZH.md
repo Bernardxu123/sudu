@@ -2,13 +2,13 @@
 
 <img src="assets/icon-256.png" width="96" alt="素读图标">
 
-# 素读 Sudu · Blood Edition (v1.3.1)
+# 素读 Sudu · Blood Edition (v1.3.2)
 
 **让打开 Markdown、TXT 与 YAML，像翻开一页安静的纸。**
 
-纯 **Blood** 主程序 + 极薄 C++ 原生层（Win32 / D3D11 / Direct2D / DirectWrite）· 无 Electron · 无 WebView · **单文件 1.56 MB**
+纯 **Blood** 主程序 + 极薄 C++ 原生层（Win32 / D3D11 / Direct2D / DirectWrite）· 无 Electron · 无 WebView · **单文件 1.58 MB**
 
-[English](./README.md) · **中文** · [v1.3.1 更新](#v131-更新) · [版本对比](#blood-vs-rust-实测对比) · [界面展示](#界面展示) · [快捷键](#快捷键) · [构建与验证](#构建与验证) · [致谢贡献者](#致谢贡献者)
+[English](./README.md) · **中文** · [v1.3.2 更新](#v132-更新) · [版本对比](#blood-vs-rust-实测对比) · [界面展示](#界面展示) · [快捷键](#快捷键) · [构建与验证](#构建与验证) · [致谢贡献者](#致谢贡献者)
 
 </div>
 
@@ -16,11 +16,18 @@
 
 ## 为什么升级到 Blood 版
 
-原版 Rust + iced (`v0.3.4`) 已经把阅读体验打磨得很克制，但在安装包体积、GPU 内存占用、多编码兼容和超大复杂文档解析上仍有明显包袱。**素读** 使用 **Blood** 重写全部业务与界面逻辑，底层直连 Windows 原生 **D3D11 / Direct2D / DirectWrite** 与 **MD4C**，把体积保持在 **1.56 MB** 左右，同时补齐 TXT/YAML 兼容、多编码自动识别、连续内容行号、行内代码胶囊底色、可拖动宽表滚动、中英双语和连续磁吸页面宽度控制。
+原版 Rust + iced (`v0.3.4`) 已经把阅读体验打磨得很克制，但在安装包体积、GPU 内存占用、多编码兼容和超大复杂文档解析上仍有明显包袱。**素读** 使用 **Blood** 重写全部业务与界面逻辑，底层直连 Windows 原生 **D3D11 / Direct2D / DirectWrite** 与 **MD4C**，把体积保持在 **1.58 MB** 左右，同时补齐 TXT/YAML 兼容、多编码自动识别、连续内容行号、行内代码胶囊底色、可拖动宽表滚动、中英双语和连续磁吸页面宽度控制。
 
 > Blood 重写版为 **`main`** 主线分支。原版 Rust（`v0.3.4`）源码与发布包完整保留在 [`v0.3.4` 标签与发布页](https://github.com/Bernardxu123/sudu/releases/tag/v0.3.4)（以及历史 `v0.1.0`–`v0.3.4` 标签）。
 
-## v1.3.1 更新
+## v1.3.2 更新
+
+- **修复无边框窗口边缘缩放时鼠标光标提示消失**：`v1.3.1`（PR #1）加上 `WS_SYSMENU` 且不含 `WS_THICKFRAME` 后，Windows `DefWindowProcW(WM_SETCURSOR)` 会在所有缩放边缘/角落将光标退回 `IDC_ARROW`（缩放功能本身仍可用）。现于 `native/render.cpp` 的 `SuduWndProc` 中通过 `resize_cursor_for_hit` 显式处理 `WM_SETCURSOR`，悬停及 `custom_resizing` 拖拽全过程均显示对应的 `IDC_SIZEWE` / `IDC_SIZENS` / `IDC_SIZENWSE` / `IDC_SIZENESW` 光标，同时保留原有窗口样式与任务栏最小化行为。
+- **修正 `probe_image_dims` FFI 指针传参**（[PR #4](https://github.com/Bernardxu123/sudu/pull/4)，[`@DiegoCraft26`](https://github.com/DiegoCraft26)）：在 `src/ffi.blood` 中为 `out_w`、`out_h` 加上 `@ptr`，严格匹配 `native/sudu_native.h:203` 与 `native/io_assets.cpp:504` 的 4 参数 C 签名（当前仓库无调用点），消除 `v1.3.1` 中记录的已知问题。
+- **使用 Blood `0.0.26` 构建**：同步应用内版本号、`manifest.xml` 与 `app.rc` 至 `1.3.2`。
+
+<details>
+<summary>历史版本亮点（v1.3.1）</summary>
 
 本次为社区 Bug 修复维护版 —— 衷心感谢 [`@t5k6`](https://github.com/t5k6) 与 [`@DiegoCraft26`](https://github.com/DiegoCraft26) 贡献的全部三个修复！
 
@@ -28,6 +35,8 @@
 - **鼠标拖选可包含行末最后一个字符**（[PR #3](https://github.com/Bernardxu123/sudu/pull/3)，[`@t5k6`](https://github.com/t5k6)）：在 `src/mouse.blood` 中新增 `apply_hit_trailing`，正文与表格单元格命中测试响应 DirectWrite 的 trailing-half 标志并用 `editor.next_cluster` 后移一个字素簇，修复行尾拖选少选一字的问题（`find_link_at_point` 保持不变）。
 - **修正 `rich_line_info` FFI 指针传参**（[PR #2](https://github.com/Bernardxu123/sudu/pull/2)，[`@DiegoCraft26`](https://github.com/DiegoCraft26)）：在 `src/ffi.blood` 中为 `out_rect`、`out_se` 加上 `@ptr`，严格匹配 `sudu_rich_line_info` 的 4 参数 C 签名，消除此前 `out_rect.len` 会被误作 `out_start_end_u8` 指针写入的潜伏崩溃（当前仓库无调用点）。
 - **使用 Blood `0.0.24` 构建**：同步应用内版本号、`manifest.xml` 与 `app.rc` 至 `1.3.1`。
+
+</details>
 
 <details>
 <summary>历史版本亮点（v1.3.0）</summary>
@@ -45,14 +54,14 @@
 
 以下性能与内存数据均为**同一台 Windows x64 机器**实测（`SUDU_NO_SESSION=1`；Blood 使用 `SUDU_BENCH=1` 三次取中位数，Rust 使用 `SUDU_PROFILE=1` 文件重定向输出避免管道阻塞；内存为启动加载完成稳定后的 `WorkingSet` / `PrivateMemory`）。
 
-> **基准口径说明**：性能耗时与内存数据采集自 `v1.2.0` 构建，尚未在 `v1.3.1` 上重新跑分；可执行文件体积与源码行数已按 `v1.3.1` 实测更新。
+> **基准口径说明**：性能耗时与内存数据采集自 `v1.2.0` 构建，尚未在 `v1.3.2` 上重新跑分；可执行文件体积与源码行数已按 `v1.3.2` 实测更新。
 
 ### 1. 基础指标与常规文档（`sample.md`，4,201 字节 / 47 块 / 11 标题 / 1 表格）
 
 | 指标 | Rust wgpu (`v0.3.4`) | Rust tiny-skia (`v0.3.4`) | **Blood Edition** | Blood vs Rust wgpu |
 | :--- | ---: | ---: | ---: | :--- |
-| 可执行文件体积（`v1.3.1`） | 12.13 MB (`12,717,056 B`) | 7.51 MB (`7,869,952 B`) | **1.56 MB (`1,634,816 B`)** | **小 87.1%** |
-| 源码规模（`v1.3.1`，含空行，不含 `vendor/` 与图标数组） | 17,549 行 `.rs`（18 文件） | 同左 | **9,079 行 `.blood` + 4,523 行 C/C++**（共 13,602 行） | **少 22.5%** |
+| 可执行文件体积（`v1.3.2`） | 12.13 MB (`12,717,056 B`) | 7.51 MB (`7,869,952 B`) | **1.58 MB (`1,656,832 B`)** | **小 87.0%** |
+| 源码规模（`v1.3.2`，含空行，不含 `vendor/` 与图标数组） | 17,549 行 `.rs`（18 文件） | 同左 | **9,079 行 `.blood` + 4,545 行 C/C++**（共 13,624 行） | **少 22.4%** |
 | 冷启动首帧 TTFF（`v1.2.0`） | 339.4 ms | 124.1 ms（纯软渲） | **237.4 ms**（233.6–245.4 ms） | **快 30.1%** |
 | 文档解析 `doc.parse`（`v1.2.0`） | 0.26 ms | 0.80 ms | **0.38 ms**（0.28–0.78 ms） | 同量级（<1 ms） |
 | 内存 WS / Private（`v1.2.0`） | 163.9 / 195.2 MB | 29.3 / 28.3 MB | **57.5 / 61.1 MB** | **WS 省 64.9% / Priv 省 68.7%** |
@@ -70,7 +79,7 @@
 
 ### 3. 功能与工程维度对比
 
-| 能力维度 | Rust 版 (`v0.3.4`) | **Blood Edition (`v1.3.1`)** |
+| 能力维度 | Rust 版 (`v0.3.4`) | **Blood Edition (`v1.3.2`)** |
 | :--- | :--- | :--- |
 | 渲染管线 | iced + wgpu (Vulkan) / tiny-skia | **原生 D3D11 + Direct2D + DirectWrite**（MiSans / Segoe UI） |
 | 文本编码 | UTF-8 | **UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK & GB18030 自动识别** |
@@ -80,7 +89,7 @@
 | 界面语言 | 仅中文 | **中英双语一键切换**（设置面板 / `Alt+Shift+L`），默认跟随系统语言 |
 | 页面宽度 | 固定三档 | **连体槽（`640/760/920/1120/自动`）+ 520–1120 px 磁吸滑块（拖动实时重排）** |
 | 表格体验 | 基础 GFM + HTML | **同正文字号细网格、无 `rowspan`/`colspan` 穿线、悬停行高亮、可拖滚动条 + 横向滚轮 + 中键拖移 + `scroll_x` 命中** |
-| 窗口缩放与任务栏 | 重绘依赖 winit/wgpu | **`DXGI_SCALING_NONE` + 非阻塞边框拖拽缩放**，点击任务栏图标可最小化/还原（`WS_MINIMIZEBOX` + `WS_SYSMENU`） |
+| 窗口缩放与任务栏 | 重绘依赖 winit/wgpu | **`DXGI_SCALING_NONE` + 非阻塞边框拖拽缩放（显式 `WM_SETCURSOR` 8 向光标）**，点击任务栏图标可最小化/还原（`WS_MINIMIZEBOX` + `WS_SYSMENU`） |
 | 大纲侧边栏 | 单行裁切 | **多行自动换行、动态行高、独立滚轮滚动与滚动条** |
 | 主题与动效 | 5 套主题 | **5 套主题（白/纸/夜/米黄/纯黑 OLED）+ 180ms sRGB 过渡 + 弹簧滚动**；`340×516` 弹层 |
 | 图片支持 | 占位卡（不联网） | **本地 WIC/WebP/SVG + HTTPS WinHTTP 异步下载与磁盘缓存（支持离线模式）** |
@@ -132,16 +141,16 @@
 
 ## 下载与使用
 
-前往 [GitHub Releases](https://github.com/Bernardxu123/sudu/releases/latest) 下载 `v1.3.1`：
-- `sudu.exe`（1.56 MB / `1,634,816` 字节）：单文件绿色便携版，无外部 DLL 依赖。
-- `sudu-blood-1.3.1-windows-x64.zip`：完整便携包（含 `sudu.exe`、中英文说明、干净样例文档与第三方许可）。
+前往 [GitHub Releases](https://github.com/Bernardxu123/sudu/releases/latest) 下载 `v1.3.2`：
+- `sudu.exe`（1.58 MB / `1,656,832` 字节）：单文件绿色便携版，无外部 DLL 依赖。
+- `sudu-blood-1.3.2-windows-x64.zip`：完整便携包（含 `sudu.exe`、中英文说明、干净样例文档与第三方许可）。
 - `SHA256SUMS.txt`：SHA-256 校验文件。
 
 支持 Windows 10/11 x64。未做商业代码签名，首次运行如遇 SmartScreen 提示，点「更多信息」→「仍要运行」。
 
 ## 构建与验证
 
-依赖：Windows 10/11、PowerShell 7、LLVM Clang 16+、MSVC C++ Build Tools、Windows SDK、Blood 0.0.24。
+依赖：Windows 10/11、PowerShell 7、LLVM Clang 16+、MSVC C++ Build Tools、Windows SDK、Blood 0.0.26。
 
 ```powershell
 $env:BLOOD_CC = "C:\Program Files\LLVM\bin\clang.exe"
