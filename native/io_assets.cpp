@@ -602,6 +602,12 @@ uint64_t sudu_take_decoded_image(uint64_t win, uint64_t task_id, float *out_dims
                 c->d2d_dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &tmpdc_base);
                 if (tmpdc_base) tmpdc_base->QueryInterface(__uuidof(ID2D1DeviceContext5), (void**)&tmpdc);
                 if (tmpdc_base) tmpdc_base->Release();
+                if (!tmpdc) {
+                    if (f5) f5->Release();
+                    dc5->Release();
+                    st->Release();
+                    return 0;
+                }
                 ID2D1Bitmap1 *bmp = nullptr;
                 int bw = std::max(1, (int)std::lround(pr.aspect_w * c->dpi_scale * 1.5f));
                 int bh = std::max(1, (int)std::lround(pr.aspect_h * c->dpi_scale * 1.5f));
@@ -617,8 +623,10 @@ uint64_t sudu_take_decoded_image(uint64_t win, uint64_t task_id, float *out_dims
                     tmpdc->Clear(D2D1::ColorF(1,1,1,0));
                     if (doc) tmpdc->DrawSvgDocument(doc);
                     tmpdc->EndDraw();
+                    // A fresh device context has no target, so GetTarget() leaves oldT null.
+                    // SetTarget(nullptr) is fine, but releasing a null target crashes.
                     tmpdc->SetTarget(oldT);
-                    oldT->Release();
+                    if (oldT) oldT->Release();
                     tmpdc->Release();
                     gi.bmp = bmp;
                     gi.w = pr.aspect_w; gi.h = pr.aspect_h;
